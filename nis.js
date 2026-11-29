@@ -1,4 +1,4 @@
-/* The page nis.html: login, the patient record, sending messages to the server, sharing. */
+/* The page nis.html: login, the patient record, sending messages to the server by hand. */
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
@@ -17,8 +17,7 @@
     $("loginForm").hidden = !!me; $("loggedIn").hidden = !me; $("app").hidden = !me;
     if (!me) return;
     $("whoAmI").textContent = me.teacher ? "the teacher" : `${me.username || "slip account"}, patient ID ${me.patient}`;
-    $("sharing").hidden = !!me.teacher;
-    $("groupPick").hidden = !me.teacher;
+    $("groupPick").hidden = $("patientPick").hidden = !me.teacher;
   }
   function loginError(msg) { $("loginErr").textContent = msg; $("loginErr").hidden = !msg; }
   async function useToken(k) {
@@ -54,24 +53,20 @@
     busy = true;
     try {
       const q = me.teacher ? "?group=" + encodeURIComponent($("groupSel").value || "") : "";
-      const [r, m] = await Promise.all([MI.api("/measurements" + q, { key }), me.teacher ? null : MI.api("/me", { key })]);
+      const r = await MI.api("/measurements" + q, { key });
       if (r.status === 401) { $("logoutBtn").click(); loginError("You were logged out. Log in again."); return; }
       rows = r.ok ? r.data.measurements : [];
-      if (m && m.ok) me = m.data;
       fillPatients();
       renderRecord();
-      if (!me.teacher) renderSharing();
     } catch (e) { $("recordNote").textContent = "The hospital server cannot be reached: " + e.message; }
     finally { busy = false; }
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 
+  // A student sees only their own record, the teacher chooses a patient of the group
   function fillPatients() {
-    const own = me.teacher ? [] : [me.patient];
-    const others = [...new Set(rows.map(x => x.patient).concat(me.sharedWithMe || []))].filter(p => !own.includes(p)).sort();
-    const list = own.concat(others), cur = $("patientSel").value;
-    const label = p => me.teacher ? p : p === me.patient ? `${p} (me)` : `${p} (shared with me)`;
-    const html = list.map(p => `<option value="${esc(p)}">${esc(label(p))}</option>`).join("");
+    const list = me.teacher ? [...new Set(rows.map(x => x.patient))].sort() : [me.patient], cur = $("patientSel").value;
+    const html = list.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
     if ($("patientSel").innerHTML !== html) $("patientSel").innerHTML = html;
     if (list.includes(cur)) $("patientSel").value = cur;
   }
@@ -99,7 +94,7 @@
       tile(`${out} of ${list.length}`, "outside 60 to 100");
     drawChart(list);
 
-    const own = !me.teacher && patient === me.patient;
+    const own = !me.teacher;
     $("mtable").innerHTML = list.slice().reverse().map(x =>
       `<tr><td>${esc(fmtTime(x.timeMs))}</td>` +
       `<td class="${x.bpm < 60 || x.bpm > 100 ? "bpm-out" : ""}">${Math.round(x.bpm)} /min</td>` +
@@ -235,24 +230,6 @@
   }
   document.querySelectorAll("#examples button").forEach(b => b.onclick = () => { $("pasteIn").value = example(b.dataset.ex); });
 
-  // ----- Sharing (the patient's consent) -----
-  function renderSharing() {
-    const item = (p, revoke) => `<span style="margin-right:12px">${esc(p)}${revoke ? ` <button class="x" title="Take it back" data-revoke="${esc(p)}">✕</button>` : ""}</span>`;
-    $("sharedWith").innerHTML = (me.sharedWith || []).map(p => item(p, true)).join("") || "nobody";
-    $("sharedWithMe").innerHTML = (me.sharedWithMe || []).map(p => item(p, false)).join("") || "nobody yet";
-  }
-  $("shareBtn").onclick = async () => {
-    $("shareErr").hidden = true;
-    const r = await MI.api("/consent", { method: "POST", key, body: { patient: $("shareIn").value.trim() } });
-    if (!r.ok) { $("shareErr").textContent = r.error; $("shareErr").hidden = false; return; }
-    $("shareIn").value = ""; refresh();
-  };
-  $("sharedWith").onclick = async e => {
-    const p = e.target.dataset.revoke;
-    if (!p) return;
-    await MI.api("/consent/" + encodeURIComponent(p), { method: "DELETE", key });
-    refresh();
-  };
   $("patientSel").onchange = renderRecord;
   $("groupSel").onchange = () => { $("patientSel").innerHTML = ""; refresh(); };
 

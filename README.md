@@ -5,7 +5,7 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
 - **Camera Pulse** (`index.html`): heart rate from a video of a fingertip (photoplethysmography, PPG).
   The video is evaluated in the browser and never uploaded.
   https://fri-linda.github.io/MI-hr-measurement/
-- **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export, sharing) and sending
+- **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export) and sending
   FHIR or HL7 v2 messages by hand, with the checks and the answer of the server.
   https://fri-linda.github.io/MI-hr-measurement/nis.html
 
@@ -41,13 +41,12 @@ The server keeps only salted hashes of passwords and SHA-256 hashes of access co
 | `POST /login {"username", "password"}`, `POST /logout` | a token / ends the session |
 | no or unknown token | `401 Unauthorized` |
 | a message about another patient | `403 Forbidden` |
-| `GET /me` | own account, consents |
+| `GET /me` | own account |
 | `GET /fhir/Observation[?patient=P]`, `GET /fhir/Observation/N` | FHIR Bundle / one Observation |
 | `GET /measurements`, `DELETE /measurements/N` | the same as simple JSON, deleting own measurement |
-| `POST /consent {"patient": "P"}`, `DELETE /consent/P` | P may (no longer) see my measurements |
 | `/admin/accounts/import`, `/admin/accounts` (teacher key) | import students, generate slips, list, new code, delete |
 
-A student sees only their own measurements and those of classmates who shared theirs.
+A student sees only their own measurements, the teacher (teacher key) those of a whole group.
 Only the values of accepted measurements are stored, never the video. Measurements are deleted
 7 days after they arrived, accounts on 14. 2. 2027. The checks of a received message are in `nis-core.js`.
 

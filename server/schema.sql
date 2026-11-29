@@ -41,11 +41,3 @@ CREATE TABLE IF NOT EXISTS measurement (
   UNIQUE (account, msg_id)
 );
 CREATE INDEX IF NOT EXISTS measurement_received ON measurement (received);
-
--- The owner allows the grantee to see the owner's measurements
-CREATE TABLE IF NOT EXISTS consent (
-  owner   INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-  grantee INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-  created INTEGER NOT NULL,
-  PRIMARY KEY (owner, grantee)
-);

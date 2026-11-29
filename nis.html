@@ -91,7 +91,7 @@
         <h2 style="margin:0" id="recordTitle">Patient record</h2>
         <div class="row">
           <label id="groupPick" hidden>Group <select id="groupSel"></select></label>
-          <label>Patient <select id="patientSel"></select></label>
+          <label id="patientPick" hidden>Patient <select id="patientSel"></select></label>
         </div>
       </div>
       <p class="note" id="recordNote" style="margin:0"></p>
@@ -115,9 +115,12 @@
     </div>
 
     <div class="card">
-      <h2>Send a message to the server</h2>
-      <p class="note" style="margin:0 0 8px">Paste a FHIR Observation (JSON) or an HL7 v2 ORU^R01 message, or take an
-        example. Examples A to E contain a mistake: find it first, then press Send.</p>
+      <h2>Send a message by hand</h2>
+      <p class="note" style="margin:0 0 8px">Here you play the device: write or paste a FHIR Observation (JSON) or an
+        HL7 v2 ORU^R01 message and send it to the server, which checks it and answers like a real hospital system.
+        A message the server accepts is stored in your record like a real measurement.
+        The buttons fill in an example: FHIR and HL7 are correct, A to E each contain one mistake (find it before
+        you press Send), F sends your last accepted message once more.</p>
       <textarea id="pasteIn" placeholder="FHIR Observation or HL7 v2 message" spellcheck="false"></textarea>
       <div class="row" style="margin-top:8px; justify-content:space-between">
         <div class="row" id="examples">
@@ -151,25 +154,9 @@
         <pre id="convMsg"></pre>
       </div>
     </div>
-
-    <div class="card" id="sharing" hidden>
-      <h2>Share my measurements (optional)</h2>
-      <p class="note" style="margin:0 0 8px">A classmate you add here by their patient ID sees your measurements
-        until you take it back. This is your consent as a patient.</p>
-      <div class="row">
-        <input id="shareIn" placeholder="classmate's patient ID" style="width:14em" autocomplete="off" spellcheck="false" inputmode="numeric">
-        <button class="primary" id="shareBtn">Share</button>
-      </div>
-      <p class="err" id="shareErr" hidden></p>
-      <h3>They can see my measurements</h3>
-      <div id="sharedWith" class="note"></div>
-      <h3>I can see their measurements</h3>
-      <div id="sharedWithMe" class="note"></div>
-    </div>
   </div>
 
-  <p class="note">Measurements are kept on the course server for 7 days. Only you, the teacher and the classmates
-    you allow can see them. For teaching purposes only (Medical Informatics, FRI UNIZA).</p>
+  <p class="note">Measurements are kept on the course server for 7 days. Only you and the teacher can see them. For teaching purposes only (Medical Informatics, FRI UNIZA).</p>
 </main>
 
 <script src="messages.js"></script>

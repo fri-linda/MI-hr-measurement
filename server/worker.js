@@ -4,7 +4,7 @@
  * generated with an access code for a printed slip. POST /login returns a token; every other request
  * carries "Authorization: Bearer <token or access code>". Only salted hashes are stored. In messages
  * and records a student appears under a random patient identifier (e.g. 48271936), not the login.
- * A student sees only their own measurements and those of classmates who shared theirs.
+ * A student sees only their own measurements, the teacher those of a whole group.
  *
  * Student (access code):
  *   POST   /fhir/Observation        FHIR Observation (JSON)  -> 201 Created / 200 OK (duplicate) / 400 + OperationOutcome
@@ -14,8 +14,6 @@
  *   DELETE /measurements/N                                    -> delete one own measurement
  *   GET    /fhir/Observation[?patient=P]                     -> FHIR Bundle (searchset)
  *   GET    /fhir/Observation/N
- *   POST   /consent  {"patient": "30571942"}                 -> 30571942 may see my measurements
- *   DELETE /consent/P                                         -> take it back
  * Teacher (TEACHER_KEY, a Cloudflare secret):
  *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group"}]}  (at most 25 at once)
  *   POST   /admin/accounts {"group": "UT-0900", "count": 25} -> new slip accounts with their access codes
@@ -171,7 +169,7 @@ function toObservation(row) {
 const item = r => ({ n: r.n, id: r.msg_id, patient: r.patient, group: r.grp, bpm: r.bpm, sdnn: r.sdnn, timeMs: r.time_ms,
                      tz: r.tz, dur: r.dur, format: r.format, via: r.via, received: r.received });
 
-// Accounts whose measurements the user may see: own + those who shared with them; the teacher sees a group
+// Measurements the user may see: a student their own, the teacher those of a group
 async function visible(env, user, url) {
   const since = Date.now() - KEEP_MS, patient = url.searchParams.get("patient");
   let where, args;
@@ -179,18 +177,15 @@ async function visible(env, user, url) {
     const g = url.searchParams.get("group");
     where = g ? "a.grp = ?" : "1 = 1"; args = g ? [g] : [];
   } else {
-    where = "(m.account = ? OR m.account IN (SELECT owner FROM consent WHERE grantee = ?))";
-    args = [user.account.id, user.account.id];
+    where = "m.account = ?";
+    args = [user.account.id];
   }
   if (patient) { where += " AND a.patient = ?"; args.push(patient); }
   const { results } = await env.DB.prepare(`${SELECT_M} WHERE ${where} AND m.received > ? ORDER BY m.time_ms DESC LIMIT 2000`)
                                   .bind(...args, since).all();
   return results;
 }
-async function mayRead(env, user, row) {
-  if (user.teacher || row.account === user.account.id) return true;
-  return !!await env.DB.prepare("SELECT 1 FROM consent WHERE owner = ? AND grantee = ?").bind(row.account, user.account.id).first();
-}
+const mayRead = (user, row) => user.teacher || row.account === user.account.id;
 
 async function receive(request, env, url, user, kind) {
   const len = Number(request.headers.get("Content-Length") || 0);
@@ -276,7 +271,6 @@ async function listAccounts(env, url) {
 async function deleteAccounts(env, where, args) {
   const ids = (await env.DB.prepare(`SELECT id FROM account WHERE ${where}`).bind(...args).all()).results.map(r => r.id);
   for (const id of ids) await env.DB.batch([
-    env.DB.prepare("DELETE FROM consent WHERE owner = ? OR grantee = ?").bind(id, id),
     env.DB.prepare("DELETE FROM session WHERE account = ?").bind(id),
     env.DB.prepare("DELETE FROM measurement WHERE account = ?").bind(id),
     env.DB.prepare("DELETE FROM account WHERE id = ?").bind(id)]);
@@ -293,12 +287,11 @@ const HELP = [
   "POST   /fhir/Observation           send a FHIR Observation (JSON)",
   "POST   /hl7                        send an HL7 v2 ORU^R01 message",
   "GET    /me                         your account",
-  "GET    /fhir/Observation           FHIR Bundle of the measurements you may see (optionally ?patient=P)",
+  "GET    /fhir/Observation           FHIR Bundle of your measurements",
   "GET    /fhir/Observation/N         one Observation",
   "GET    /measurements               the same as simple JSON",
   "DELETE /measurements/N             delete one of your measurements",
-  "POST   /consent                    {\"patient\": \"P\"}: P may see your measurements",
-  "DELETE /consent/P                  P may no longer see them", "",
+  "",
   "Measurements are deleted 7 days after they arrive, accounts on 14. 2. 2027.",
 ].join("\n");
 
@@ -329,10 +322,7 @@ export default {
           return respond({ teacher: true, groups: results, keptDays: KEEP_MS / 86400000 });
         }
         const a = user.account;
-        const mine = await env.DB.prepare("SELECT a.patient FROM consent c JOIN account a ON a.id = c.grantee WHERE c.owner = ? ORDER BY a.patient").bind(a.id).all();
-        const theirs = await env.DB.prepare("SELECT a.patient FROM consent c JOIN account a ON a.id = c.owner WHERE c.grantee = ? ORDER BY a.patient").bind(a.id).all();
-        return respond({ username: a.username, patient: a.patient, group: a.grp, expires: a.expires, keptDays: KEEP_MS / 86400000,
-                         sharedWith: mine.results.map(r => r.patient), sharedWithMe: theirs.results.map(r => r.patient) });
+        return respond({ username: a.username, patient: a.patient, group: a.grp, expires: a.expires, keptDays: KEEP_MS / 86400000 });
       }
 
       if (path === "/measurements" && method === "GET")
@@ -353,24 +343,8 @@ export default {
       if ((m = /^\/fhir\/Observation\/(\d+)$/.exec(path)) && method === "GET") {
         const row = await env.DB.prepare(`${SELECT_M} WHERE m.n = ? AND m.received > ?`).bind(Number(m[1]), Date.now() - KEEP_MS).first();
         if (!row) return problem(404, "not-found", `Observation/${m[1]} does not exist (or was deleted after 7 days).`);
-        if (!await mayRead(env, user, row)) return problem(403, "forbidden", `Observation/${m[1]} belongs to a patient who did not share it with you.`);
+        if (!mayRead(user, row)) return problem(403, "forbidden", `Observation/${m[1]} belongs to another patient.`);
         return respond(toObservation(row), 200, FHIR_JSON);
-      }
-
-      if (path === "/consent" && method === "POST") {
-        if (user.teacher) return problem(403, "forbidden", "Only a patient can share their own measurements.");
-        const patient = String((await json()).patient || "").trim();
-        const g = await env.DB.prepare("SELECT * FROM account WHERE patient = ? AND expires > ?").bind(patient, Date.now()).first();
-        if (!g) return problem(404, "not-found", `There is no patient "${patient}".`);
-        if (g.id === user.account.id) return problem(400, "invalid", "You see your own measurements anyway.");
-        await env.DB.prepare("INSERT OR IGNORE INTO consent (owner, grantee, created) VALUES (?, ?, ?)").bind(user.account.id, g.id, Date.now()).run();
-        return respond({ owner: user.account.patient, sharedWith: g.patient }, 201);
-      }
-      if ((m = /^\/consent\/([^/]+)$/.exec(path)) && method === "DELETE") {
-        if (user.teacher) return problem(403, "forbidden", "Only a patient can change their consent.");
-        const g = await env.DB.prepare("SELECT id FROM account WHERE patient = ?").bind(decodeURIComponent(m[1])).first();
-        if (g) await env.DB.prepare("DELETE FROM consent WHERE owner = ? AND grantee = ?").bind(user.account.id, g.id).run();
-        return respond(null, 204);
       }
 
       if (path.startsWith("/admin/")) {

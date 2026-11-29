@@ -88,6 +88,7 @@
     <p id="loggedBox" hidden style="margin:0">Logged in as <b id="loggedAs"></b>. <a href="#" id="logoutLink">Log out</a></p>
   </div>
 
+  <div id="app" hidden>
   <div class="card">
     <h2>1. Record a video</h2>
     <ol>
@@ -201,6 +202,7 @@
         than 70&nbsp;% of the beats were accepted, the result is marked as uncertain.</p>
     </div>
   </details>
+  </div>
 
   <p class="note">For teaching purposes only (Medical Informatics, FRI UNIZA). Not a medical device.</p>
 </main>
@@ -653,7 +655,7 @@ if (typeof document !== "undefined") (() => {
     history.replaceState(null, "", location.pathname + location.search);
   }
   function showAccount() {
-    $("loginBox").hidden = !!account; $("loggedBox").hidden = !account;
+    $("loginBox").hidden = !!account; $("loggedBox").hidden = !account; $("app").hidden = !account;
     if (account) text("loggedAs", `${account.username || "slip account"}, patient ID ${account.patient}`);
     $("serverBtn").disabled = !account;
     text("sendHint", account ? "" : "Log in at the top of the page to send.");

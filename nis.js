@@ -1,14 +1,27 @@
-/* The page nis.html: the patient record and a simulated measuring device. Login is in login.js. */
+/* The page nis.html: the patient record (vital signs over a chosen time) and a simulated measuring
+ * device. Login is in login.js. The vital signs come from GET /vitals (a simulated home monitor),
+ * the patient's own heart rate measurements (Camera Pulse, the simulator) from GET /measurements. */
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const fmtTime = ms => isFinite(ms) ? new Date(ms).toLocaleString([], { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) : "?";
+  const pad = x => String(x).padStart(2, "0");
+  const fmtTime = ms => { const d = new Date(ms); return `${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const HOUR = 3600 * 1000;
 
-  let me = null, rows = [];                     // me: the answer of GET /me; rows: measurements from the server
+  let me = null;                  // the answer of GET /me
+  let patient = "";               // whose record is shown
+  let P = null, monitor = [];     // parameters and points of the home monitor (GET /vitals)
+  let rows = [];                  // own heart rate measurements (GET /measurements)
+  let hours = 168, sel = "hr";    // the time shown and the chosen vital sign
 
-  // ----- The patient record -----
+  // ----- Loading -----
 
+  async function loadVitals() {
+    if (!me || !patient) return;
+    const r = await MI.api("/vitals?days=7" + (me.teacher ? "&patient=" + encodeURIComponent(patient) : ""), { key: Login.token });
+    if (r.ok) { P = r.data.params; monitor = r.data.points; }
+  }
   let busy = false;
   async function refresh() {
     if (!me || busy) return;
@@ -18,96 +31,169 @@
       const r = await MI.api("/measurements" + q, { key: Login.token });
       if (r.status === 401) { Login.logout(); return; }
       rows = r.ok ? r.data.measurements : [];
-      fillPatients();
-      renderRecord();
-    } catch (e) { $("recordNote").textContent = "The hospital server cannot be reached: " + e.message; }
+      render();
+    } catch (e) { note("The hospital server cannot be reached: " + e.message); }
     finally { busy = false; }
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  setInterval(() => { if (!document.hidden) loadVitals().then(render); }, 10 * 60 * 1000);
 
-  // A student sees only their own record, the teacher chooses a patient of the group
-  function fillPatients() {
-    const list = me.teacher ? [...new Set(rows.map(x => x.patient))].sort() : [me.patient], cur = $("patientSel").value;
-    const html = list.map(p => `<option value="${esc(p)}">patient ${esc(p)}</option>`).join("");
-    if ($("patientSel").innerHTML !== html) $("patientSel").innerHTML = html;
-    if (list.includes(cur)) $("patientSel").value = cur;
+  // The teacher chooses a group and a patient
+  async function loadPatients() {
+    const r = await MI.api("/admin/accounts?group=" + encodeURIComponent($("groupSel").value), { key: Login.token });
+    const list = r.ok ? r.data.accounts : [];
+    $("patientSel").innerHTML = list.map(a => `<option value="${esc(a.patient)}">${esc(a.username || "slip")} · ${esc(a.patient)}</option>`).join("");
+    await choosePatient($("patientSel").value);
+  }
+  async function choosePatient(p) {
+    patient = p || ""; P = null; monitor = [];
+    if (!patient) { note(me.teacher ? "There are no patients in this group." : ""); return; }
+    await loadVitals(); await refresh();
+  }
+  function note(text) { $("recordNote").textContent = text; $("recordNote").hidden = !text; $("recordBody").hidden = !!text; }
+
+  // ----- The data of the shown time -----
+
+  function points() {
+    const from = Date.now() - hours * HOUR;
+    const own = rows.filter(x => x.patient === patient)
+                    .map(x => ({ p: "hr", t: x.timeMs, v: Math.round(x.bpm), own: true, n: x.n, via: x.via }));
+    return monitor.concat(own).filter(x => x.t >= from).sort((a, b) => a.t - b.t);
+  }
+  const fmt = (x, q) => q.lo2 !== undefined ? `${x.v}/${x.v2}` : x.v.toFixed(q.dec);
+  const out = x => { const q = P[x.p]; return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
+  const rangeText = q => q.lo === undefined ? "" : q.lo2 !== undefined ? `usual range ${q.lo} to ${q.hi} / ${q.lo2} to ${q.hi2} ${q.unit}`
+                                                : `usual range ${q.lo} to ${q.hi} ${q.unit}`;
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+
+  // ----- Rendering -----
+
+  function render() {
+    if (!me || !P) return;
+    note("");
+    const all = points();
+    $("recordTitle").textContent = me.teacher ? `Record of patient ${patient}` : "My record";
+
+    // one tile per vital sign
+    $("vitals").innerHTML = Object.entries(P).map(([k, q]) => {
+      const a = all.filter(x => x.p === k), last = a[a.length - 1];
+      let sub = "no values in this time";
+      if (a.length && q.lo === undefined) {
+        const d = last.v - a[0].v; sub = `change ${d >= 0 ? "+" : ""}${d.toFixed(q.dec)} ${q.unit}`;
+      } else if (a.length) {
+        const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside the range</span>` : `all ${a.length} within the range`;
+      }
+      return `<button class="vital${k === sel ? " on" : ""}" data-p="${k}"><span class="name">${esc(q.name)}</span>` +
+             `<span class="val">${last ? esc(fmt(last, q)) : "–"} <small>${esc(q.unit)}</small></span><span class="sub">${sub}</span></button>`;
+    }).join("");
+    renderDetail(all.filter(x => x.p === sel));
   }
 
   let shownKey = "";
-  function renderRecord() {
-    if (!me) return;
-    const patient = $("patientSel").value;
-    const list = rows.filter(x => x.patient === patient).sort((a, b) => a.timeMs - b.timeMs);
-    $("recordTitle").textContent = me.teacher ? "Patient records" : "My record";
-    $("recordNote").textContent = !patient ? "No patients with measurements in this group yet."
-      : list.length ? `${list.length} measurement(s) from the last ${me.keptDays || 7} days.`
-      : "No measurements yet. Send one from Camera Pulse or with the simulator below.";
-    $("recordBody").hidden = !list.length;
-    if (!list.length) { shownKey = ""; return; }
-    // redraw only when something changed (the list is refreshed every 5 seconds)
-    const k = patient + JSON.stringify(list.map(x => [x.n, x.bpm])) + innerWidth;
-    if (k === shownKey) return;
-    shownKey = k;
-
-    const bpm = list.map(x => x.bpm), mean = bpm.reduce((a, b) => a + b, 0) / bpm.length;
-    const out = list.filter(x => x.bpm < 60 || x.bpm > 100).length, last = list[list.length - 1];
+  function renderDetail(a) {
+    const q = P[sel];
+    $("detailTitle").textContent = `${q.name} (${q.unit})`;
+    $("detailNote").textContent = [rangeText(q), sel === "hr" ? "your own measurements (Camera Pulse, the simulator) are added to the home monitor" : "from the home monitor"].filter(Boolean).join("; ");
     const tile = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
-    $("stats").innerHTML = tile(`${Math.round(last.bpm)} /min`, "latest") + tile(`${Math.round(mean)} /min`, "mean") +
-      tile(`${Math.round(Math.min(...bpm))} to ${Math.round(Math.max(...bpm))}`, "lowest to highest") +
-      tile(`${out} of ${list.length}`, "outside 60 to 100");
-    const mark = (shape, color) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px">` +
-      (shape === "c" ? `<circle cx="6" cy="6" r="4.5" fill="${color}"/>` : `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>`) + `</svg>`;
-    $("legend").innerHTML = `Heart rate (/min): ${mark("c", "var(--series)")} within the usual resting range 60 to 100 (shaded), ` +
-      `${mark("t", "var(--bad)")} outside it.`;
-    drawChart(list);
+    if (!a.length) { $("stats").innerHTML = ""; $("mtable").innerHTML = ""; drawChart([], q); return; }
+    const last = a[a.length - 1], two = q.lo2 !== undefined;
+    const m = two ? `${Math.round(mean(a.map(x => x.v)))}/${Math.round(mean(a.map(x => x.v2)))}` : mean(a.map(x => x.v)).toFixed(q.dec);
+    const lo = Math.min(...a.map(x => x.v)), hi = Math.max(...a.map(x => x.v));
+    $("stats").innerHTML = tile(esc(fmt(last, q)), "latest") + tile(m, "mean") +
+      tile(two ? `${lo} to ${hi}` : `${lo.toFixed(q.dec)} to ${hi.toFixed(q.dec)}`, two ? "systolic lowest to highest" : "lowest to highest") +
+      (q.lo === undefined ? tile(`${a.length}`, "values") : tile(`${a.filter(out).length} of ${a.length}`, "outside the range"));
 
-    $("mtable").innerHTML = list.slice().reverse().map(x =>
-      `<tr><td>${esc(fmtTime(x.timeMs))}</td>` +
-      `<td class="${x.bpm < 60 || x.bpm > 100 ? "bpm-out" : ""}">${Math.round(x.bpm)} /min</td>` +
-      `<td>${x.sdnn === null ? "–" : Math.round(x.sdnn) + " ms"}</td><td>${esc(x.via)}</td>` +
-      `<td><button class="x" title="Delete this measurement" data-del="${x.n}">✕</button></td></tr>`).join("");
+    const k = sel + hours + JSON.stringify(a.map(x => [x.t, x.v, x.v2])) + innerWidth;
+    if (k !== shownKey) { shownKey = k; drawChart(a, q); }
+    $("tableTitle").textContent = `All ${a.length} values`;
+    $("mtable").innerHTML = a.slice().reverse().map(x =>
+      `<tr><td>${esc(fmtTime(x.t))}</td><td class="${out(x) ? "bpm-out" : ""}">${esc(fmt(x, q))} ${esc(q.unit)}</td>` +
+      `<td>${x.own ? esc(x.via) : "home monitor"}</td>` +
+      `<td>${x.own ? `<button class="x" title="Delete this measurement" data-del="${x.n}">✕</button>` : ""}</td></tr>`).join("");
   }
 
-  // Heart rate of each measurement in order; within 60 to 100 a circle, outside a red triangle
+  // ----- The chart: values over time, the usual range shaded, values outside it as red triangles -----
+
   let chartPts = [];
-  function drawChart(list) {
+  function drawChart(a, q) {
     const c = $("chart"), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
     c.width = W * dpr; c.height = H * dpr;
     const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    chartPts = [];
     const css = getComputedStyle(document.documentElement), v = name => css.getPropertyValue(name).trim();
-    const muted = v("--muted"), line = v("--line"), surface = v("--card"), series = v("--series"), bad = v("--bad");
-    const L = 40, R = 12, T = 10, B = 26, n = list.length, pad = 18;
-    const lo = Math.min(50, Math.floor(Math.min(...list.map(x => x.bpm)) / 10) * 10);
-    const hi = Math.max(120, Math.ceil(Math.max(...list.map(x => x.bpm)) / 10) * 10);
-    const X = i => n === 1 ? (L + W - R) / 2 : L + pad + i / (n - 1) * (W - L - R - 2 * pad);
-    const Y = b => T + (hi - b) / (hi - lo) * (H - T - B);
-    ctx.fillStyle = line; ctx.globalAlpha = .55; ctx.fillRect(L, Y(100), W - L - R, Y(60) - Y(100)); ctx.globalAlpha = 1;
+    const muted = v("--muted"), line = v("--line"), surface = v("--card"), bad = v("--bad");
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const c1 = v("--series"), c2 = dark ? "#00a888" : "#00b894", cOwn = dark ? "#e76624" : "#f47230";
+    const L = 44, R = 12, T = 10, B = 24;
+    const now = Date.now(), t0 = now - hours * HOUR;
+    const vals = a.flatMap(x => x.v2 !== undefined ? [x.v, x.v2] : [x.v]).concat(q.lo !== undefined ? [q.lo2 ?? q.lo, q.hi] : []);
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (!vals.length) { lo = 0; hi = 1; }
+    const padV = (hi - lo) * 0.12 || 1; lo -= padV; hi += padV;
+    const X = t => L + (t - t0) / (now - t0) * (W - L - R), Y = y => T + (hi - y) / (hi - lo) * (H - T - B);
+    // usual range
+    if (q.lo !== undefined && q.lo2 === undefined) {
+      ctx.fillStyle = line; ctx.globalAlpha = .55; ctx.fillRect(L, Y(q.hi), W - L - R, Y(q.lo) - Y(q.hi)); ctx.globalAlpha = 1;
+    }
+    // value axis
+    const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find(s => (hi - lo) / s <= 6) || 100;
     ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = muted; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (let b = Math.ceil(lo / 20) * 20; b <= hi; b += 20) {
-      ctx.fillText(b, L - 6, Y(b));
-      ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(L, Y(b)); ctx.lineTo(W - R, Y(b)); ctx.stroke();
+    for (let y = Math.ceil(lo / step) * step; y <= hi; y += step) {
+      ctx.fillText(+y.toFixed(1), L - 6, Y(y));
+      ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(L, Y(y)); ctx.lineTo(W - R, Y(y)); ctx.stroke();
     }
+    // blood pressure: the two limits as dashed lines
+    if (q.lo2 !== undefined) {
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = muted;
+      for (const y of [q.hi + 1, q.hi2 + 1]) { ctx.beginPath(); ctx.moveTo(L, Y(y)); ctx.lineTo(W - R, Y(y)); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    // time axis: hours for 24 hours, days otherwise
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 95))));
-    list.forEach((x, i) => { if (i % every === 0) ctx.fillText(fmtTime(x.timeMs), Math.min(W - R - 36, Math.max(L + 36, X(i))), H - B + 6); });
-    ctx.strokeStyle = series; ctx.lineWidth = 2; ctx.beginPath();
-    list.forEach((x, i) => i ? ctx.lineTo(X(i), Y(x.bpm)) : ctx.moveTo(X(i), Y(x.bpm))); ctx.stroke();
-    chartPts = list.map((x, i) => ({ x: X(i), y: Y(x.bpm), m: x }));
-    for (const p of chartPts) {
-      const out = p.m.bpm < 60 || p.m.bpm > 100;
-      ctx.beginPath();
-      if (out) { ctx.moveTo(p.x, p.y - 7); ctx.lineTo(p.x + 6.5, p.y + 5); ctx.lineTo(p.x - 6.5, p.y + 5); ctx.closePath(); }
-      else ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
-      ctx.fillStyle = out ? bad : series; ctx.strokeStyle = surface; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+    const d0 = new Date(t0); d0.setMinutes(0, 0, 0);
+    const tickStep = hours <= 24 ? 4 * HOUR : 24 * HOUR;
+    let tk = hours <= 24 ? Math.ceil(t0 / (4 * HOUR)) * 4 * HOUR : new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1).getTime();
+    for (; tk <= now; tk += tickStep) {
+      const d = new Date(tk), label = hours <= 24 ? `${pad(d.getHours())}:00` : `${d.getDate()}. ${d.getMonth() + 1}.`;
+      if (X(tk) > L + 16 && X(tk) < W - R - 16) ctx.fillText(label, X(tk), H - B + 6);
     }
+    if (!a.length) { ctx.textAlign = "center"; ctx.fillText("No values in this time", (L + W - R) / 2, H / 2); return; }
+    // lines of the home monitor
+    const series = q.lo2 !== undefined ? [["v", c1], ["v2", c2]] : [["v", c1]];
+    for (const [f, col] of series) {
+      const m = a.filter(x => !x.own);
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+      m.forEach((x, i) => i ? ctx.lineTo(X(x.t), Y(x[f])) : ctx.moveTo(X(x.t), Y(x[f]))); ctx.stroke();
+    }
+    // points: own measurements as squares, outside the range as red triangles
+    for (const x of a) for (const [f, col] of series) {
+      const px = X(x.t), py = Y(x[f]);
+      const isOut = q.lo !== undefined && (f === "v" ? (x.v < q.lo || x.v > q.hi) : (x.v2 < q.lo2 || x.v2 > q.hi2));
+      ctx.beginPath();
+      if (isOut) { ctx.moveTo(px, py - 7); ctx.lineTo(px + 6.5, py + 5); ctx.lineTo(px - 6.5, py + 5); ctx.closePath(); }
+      else if (x.own) ctx.rect(px - 5, py - 5, 10, 10);
+      else ctx.arc(px, py, hours <= 24 ? 4 : 3, 0, 2 * Math.PI);
+      ctx.fillStyle = isOut ? bad : x.own ? cOwn : col; ctx.strokeStyle = surface; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke();
+      chartPts.push({ x: px, y: py, m: x });
+    }
+    // legend
+    const mark = (shape, color) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">` +
+      ({ c: `<circle cx="6" cy="6" r="4.5" fill="${color}"/>`, s: `<rect x="1.5" y="1.5" width="9" height="9" fill="${color}"/>`,
+         t: `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>` })[shape] + `</svg>`;
+    const items = q.lo2 !== undefined ? [[mark("c", c1), "systolic"], [mark("c", c2), "diastolic"], ["╌", "limits 140 and 90"]]
+                                     : [[mark("c", c1), "home monitor"]];
+    if (a.some(x => x.own)) items.push([mark("s", cOwn), "your measurements"]);
+    if (q.lo !== undefined && q.lo2 === undefined) items.push([`<i style="display:inline-block;width:14px;height:10px;background:var(--line)"></i>`, `usual range ${q.lo} to ${q.hi}`]);
+    if (q.lo !== undefined) items.push([mark("t", bad), "outside the range"]);
+    $("legend").innerHTML = items.map(([m, t]) => `<span>${m} ${esc(t)}</span>`).join("");
   }
   function tipAt(clientX, clientY) {
     const b = $("chart").getBoundingClientRect(), x = clientX - b.left, y = clientY - b.top, tip = $("tip");
-    let best = null, d = 18;
+    let best = null, d = 16;
     for (const p of chartPts) { const dd = Math.hypot(p.x - x, p.y - y); if (dd < d) { d = dd; best = p; } }
     if (!best) { tip.hidden = true; return; }
-    const m = best.m;
-    tip.innerHTML = `<b>${Math.round(m.bpm)} /min</b><br>${esc(fmtTime(m.timeMs))}` + (m.sdnn !== null ? `<br>SDNN ${Math.round(m.sdnn)} ms` : "");
+    const m = best.m, q = P[m.p];
+    tip.innerHTML = `<b>${esc(fmt(m, q))} ${esc(q.unit)}</b><br>${esc(fmtTime(m.t))}<br>${m.own ? esc(m.via) : "home monitor"}`;
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(best.x + 10, b.width - tip.offsetWidth - 4)) + "px";
     tip.style.top = Math.max(0, best.y - tip.offsetHeight - 8) + "px";
@@ -115,9 +201,18 @@
   $("chart").onmousemove = e => tipAt(e.clientX, e.clientY);
   $("chart").onclick = e => tipAt(e.clientX, e.clientY);
   $("chart").onmouseleave = () => { $("tip").hidden = true; };
-  addEventListener("resize", renderRecord);
-  $("patientSel").onchange = renderRecord;
-  $("groupSel").onchange = () => { $("patientSel").innerHTML = ""; refresh(); };
+  addEventListener("resize", () => { shownKey = ""; render(); });
+
+  // ----- Choices -----
+
+  $("vitals").onclick = e => { const b = e.target.closest(".vital"); if (b) { sel = b.dataset.p; render(); } };
+  document.querySelectorAll("#range button").forEach(b => b.onclick = () => {
+    hours = +b.dataset.h;
+    document.querySelectorAll("#range button").forEach(x => x.classList.toggle("on", x === b));
+    render();
+  });
+  $("groupSel").onchange = loadPatients;
+  $("patientSel").onchange = () => choosePatient($("patientSel").value);
 
   // ----- Export and deleting -----
   function download(name, text, type) {
@@ -125,16 +220,16 @@
     a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
   }
   $("csvBtn").onclick = () => {
-    const p = $("patientSel").value, list = rows.filter(x => x.patient === p).sort((a, b) => a.timeMs - b.timeMs);
-    const csv = ["patient,measured_utc,heart_rate_per_min,sdnn_ms,duration_s"]
-      .concat(list.map(x => [x.patient, new Date(x.timeMs).toISOString(), x.bpm, x.sdnn ?? "", x.dur].join(",")));
-    download(`${p}.csv`, csv.join("\n"), "text/csv");
+    const csv = ["patient,time_utc,parameter,value,value2,unit,source"].concat(points().map(x => {
+      const q = P[x.p];
+      return [patient, new Date(x.t).toISOString(), x.p, x.v, x.v2 ?? "", q.unit, x.own ? x.via : "home monitor"].join(",");
+    }));
+    download(`${patient}-${hours}h.csv`, csv.join("\n"), "text/csv");
   };
   $("fhirBtn").onclick = async () => {
-    const p = $("patientSel").value;
-    const q = "?patient=" + encodeURIComponent(p) + (me.teacher ? "&group=" + encodeURIComponent($("groupSel").value) : "");
+    const q = "?patient=" + encodeURIComponent(patient) + (me.teacher ? "&group=" + encodeURIComponent($("groupSel").value) : "");
     const r = await MI.api("/fhir/Observation" + q, { key: Login.token });
-    if (r.ok) download(`${p}-fhir-bundle.json`, JSON.stringify(r.data, null, 2), "application/fhir+json"); else alert(r.error);
+    if (r.ok) download(`${patient}-fhir-bundle.json`, JSON.stringify(r.data, null, 2), "application/fhir+json"); else alert(r.error);
   };
   $("mtable").onclick = async e => {
     const n = e.target.dataset.del;
@@ -147,9 +242,9 @@
   // ----- Simulating a device -----
 
   const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-  // A FHIR Observation with a value in the chosen range, or with one mistake
+  // A FHIR Observation with a heart rate in the chosen range, or with one mistake
   function simulated(kind) {
-    const bpm = kind === "high" ? rnd(101, 150) : kind === "low" ? rnd(40, 59) : rnd(60, 100);
+    const bpm = kind === "high" ? rnd(101, 150) : kind === "low" ? rnd(35, 49) : rnd(50, 100);
     const m = { patient: me.patient, bpm, sdnn: rnd(25, 80), start: Date.now() - 30000, dur: 30, tz: -new Date().getTimezoneOffset() };
     m.id = "SIM-" + Math.random().toString(36).slice(2, 10).toUpperCase();
     const o = JSON.parse(MI.buildFHIR(m));
@@ -174,7 +269,7 @@
     catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
     const refused = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found" }[r.status];
     showResult(text, r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
-    refresh();
+    if (r.accepted) { sel = "hr"; refresh(); }
   }
   function showResult(text, accepted, dup, checks, answer, title) {
     $("result").hidden = false;
@@ -185,17 +280,20 @@
     const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
     $("checks").innerHTML = checks.map(c =>
       `<tr><td class="st s-${esc(c.status)}">${sym[c.status] || "?"}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("") ||
-      `<tr><td class="st s-error">✗</td><td>Not checked</td><td>The server refused the request before reading its content: see its answer below.</td></tr>`;
+      `<tr><td class="st s-error">✗</td><td>Not checked</td><td>The server refused the request before reading its content.</td></tr>`;
     $("answer").textContent = answer;
   }
   document.querySelectorAll("#sim button").forEach(b => b.onclick = () => simulate(b.dataset.sim));
 
-  Login.init({ allowTeacher: true, onChange: m => {
-    me = m; rows = []; $("result").hidden = true; $("patientSel").innerHTML = ""; shownKey = "";
+  // ----- Login -----
+  Login.init({ allowTeacher: true, onChange: async m => {
+    me = m; rows = []; P = null; monitor = []; patient = ""; $("result").hidden = true; shownKey = "";
     if (!me) return;
     $("teacherPick").hidden = !me.teacher;
     $("simCard").hidden = !!me.teacher;          // the teacher has no record of their own
-    if (me.teacher) $("groupSel").innerHTML = me.groups.map(g => `<option>${esc(g.group)}</option>`).join("");
-    refresh();
+    if (me.teacher) {
+      $("groupSel").innerHTML = me.groups.map(g => `<option>${esc(g.group)}</option>`).join("");
+      await loadPatients();
+    } else await choosePatient(me.patient);
   } });
 })();

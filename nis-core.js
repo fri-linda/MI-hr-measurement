@@ -104,7 +104,7 @@ const NIS = (() => {
         ["OBX^1^6", "103", "Table value not found"], ["code-invalid", "Observation.valueQuantity: expected UCUM /min"]);
     const v = Number(p.value), plausible = p.valueIsNumber && v >= 20 && v <= 250;
     if (p.valueIsNumber) add("Plausible value", plausible ? "ok" : "error",
-        plausible ? (v < 60 || v > 100 ? `${v} /min, outside 60 to 100, stored and flagged` : `${v} /min`)
+        plausible ? (v < 50 || v > 100 ? `${v} /min, outside 50 to 100, stored and flagged` : `${v} /min`)
                   : `${v} /min is not possible for a human heart`,
         ["OBX^1^5", "207", "Application internal error"], ["business-rule", `Heart rate ${v} /min is not plausible`]);
     if (!p.time) add("Time of measurement", "error", "missing", ["OBX^1^14", "101", "Required field missing"], ["required", "Observation.effective is missing"]);

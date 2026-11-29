@@ -5,8 +5,10 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
 - **Camera Pulse** (`index.html`): heart rate from a video of a fingertip (photoplethysmography, PPG).
   The video is evaluated in the browser and never uploaded.
   https://fri-linda.github.io/MI-hr-measurement/
-- **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export) and a device simulator
-  (normal, high, low value or an invalid message) with the checks and the answer of the server.
+- **Hospital system, NIS** (`nis.html`): the patient record with vital signs over the last 24 hours, 3 or
+  7 days (heart rate, blood pressure, oxygen saturation, temperature, respiratory rate, weight: chart,
+  statistics, values outside the usual range, export) and a device simulator (normal, high, low heart rate
+  or an invalid message) with the checks and the answer of the server.
   https://fri-linda.github.io/MI-hr-measurement/nis.html
 
 ## The hospital server
@@ -44,12 +46,16 @@ The server keeps only salted hashes of passwords and SHA-256 hashes of access co
 | no or unknown token | `401 Unauthorized` |
 | a message about another patient | `403 Forbidden` |
 | `GET /me` | own account |
+| `GET /vitals?days=7` | the simulated home monitor of the patient (`vitals.js`) |
 | `GET /fhir/Observation[?patient=P]`, `GET /fhir/Observation/N` | FHIR Bundle / one Observation |
 | `GET /measurements`, `DELETE /measurements/N` | the same as simple JSON, deleting own measurement |
 | `/admin/accounts/import`, `/admin/accounts` (teacher key) | import students, generate slips, list, new code, delete |
 
 A student sees only their own measurements, the teacher (teacher key) those of a whole group.
-Only the values of accepted measurements are stored, never the video. Measurements are deleted
+Only the values of accepted measurements are stored, never the video. The other vital signs are not
+stored: `vitals.js` computes them from the patient ID and the time (every 4 hours, own baseline, daily
+rhythm, now and then a fever day or a day of high blood pressure), so they are always the same and
+always cover the last 7 days. The usual resting heart rate range is 50 to 100 /min. Measurements are deleted
 7 days after they arrived, accounts on 14. 2. 2027. The checks of a received message are in `nis-core.js`.
 
 ## Server maintenance

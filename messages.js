@@ -43,12 +43,12 @@ const MI = (() => {
   // HL7 v2.5.1 ORU^R01, segments separated by carriage return
   function buildHL7(m) {
     const t = hl7Time(m.start, m.tz), sent = hl7Time(m.start + m.dur * 1000, m.tz);
-    const flag = m.bpm > 100 ? "H" : m.bpm < 60 ? "L" : "N";
+    const flag = m.bpm > 100 ? "H" : m.bpm < 50 ? "L" : "N";
     return [
       `MSH|^~\\&|CAMERAPULSE|FRI_UNIZA|NIS|NEMOCNICA|${sent}||ORU^R01^ORU_R01|${m.id}|P|2.5.1`,
       `PID|1||${m.patient}^^^FRI^PI`,
       `OBR|1||${m.id}|8867-4^Heart rate^LN|||${t}`,
-      `OBX|1|NM|8867-4^Heart rate^LN||${m.bpm}|/min^beats per minute^UCUM|60-100|${flag}|||F|||${t}`,
+      `OBX|1|NM|8867-4^Heart rate^LN||${m.bpm}|/min^beats per minute^UCUM|50-100|${flag}|||F|||${t}`,
       `OBX|2|NM|80404-7^R-R interval.standard deviation^LN||${m.sdnn}|ms^millisecond^UCUM||||F|||${t}`,
     ].join("\r");
   }

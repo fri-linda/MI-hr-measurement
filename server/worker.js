@@ -12,7 +12,8 @@
  *   GET    /me                      who am I, with whom I share and who shares with me
  *   GET    /measurements[?patient=P]                         -> JSON for the hospital system page
  *   DELETE /measurements/N                                    -> delete one own measurement
- *   GET    /fhir/Observation[?patient=P]                     -> FHIR Bundle (searchset)
+ *   GET    /vitals[?days=7]                                  -> simulated history of vital signs (home monitor)
+ *   GET    /fhir/Observation[?patient=P]                     -> FHIR Bundle (searchset), including the vital signs
  *   GET    /fhir/Observation/N
  * Teacher (TEACHER_KEY, a Cloudflare secret):
  *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group"}]}  (at most 25 at once)
@@ -26,6 +27,7 @@
  */
 import MI from "../messages.js";
 import NIS from "../nis-core.js";
+import VITALS from "../vitals.js";
 
 const KEEP_MS = 7 * 24 * 3600 * 1000;               // how long a measurement is kept
 const ACCOUNTS_UNTIL = Date.UTC(2027, 1, 14, 23, 0); // accounts end on 14. 2. 2027
@@ -287,7 +289,8 @@ const HELP = [
   "POST   /fhir/Observation           send a FHIR Observation (JSON)",
   "POST   /hl7                        send an HL7 v2 ORU^R01 message",
   "GET    /me                         your account",
-  "GET    /fhir/Observation           FHIR Bundle of your measurements",
+  "GET    /vitals?days=7              your vital signs from the (simulated) home monitor",
+  "GET    /fhir/Observation           FHIR Bundle of your measurements and vital signs",
   "GET    /fhir/Observation/N         one Observation",
   "GET    /measurements               the same as simple JSON",
   "DELETE /measurements/N             delete one of your measurements",
@@ -335,10 +338,21 @@ export default {
         return respond(null, 204);
       }
 
+      if (path === "/vitals" && method === "GET") {
+        const patient = user.teacher ? url.searchParams.get("patient") : user.account.patient;
+        if (!patient) return problem(400, "required", "patient: whose vital signs?");
+        const days = Math.min(7, Math.max(1, Number(url.searchParams.get("days")) || 7)), now = Date.now();
+        return respond({ patient, params: VITALS.PARAMS, points: VITALS.history(patient, now - days * 86400000, now) });
+      }
+
       if (path === "/fhir/Observation" && method === "GET") {
-        const rows = await visible(env, user, url);
-        return respond({ resourceType: "Bundle", type: "searchset", total: rows.length,
-                         entry: rows.map(r => ({ fullUrl: `${url.origin}/fhir/Observation/${r.n}`, resource: toObservation(r) })) }, 200, FHIR_JSON);
+        const rows = await visible(env, user, url), now = Date.now();
+        const entry = rows.map(r => ({ fullUrl: `${url.origin}/fhir/Observation/${r.n}`, resource: toObservation(r) }));
+        // the simulated home monitor of one patient (the student's own, or ?patient=P for the teacher)
+        const patient = user.teacher ? url.searchParams.get("patient") : user.account.patient;
+        if (patient) for (const x of VITALS.history(patient, now - KEEP_MS, now))
+          entry.push({ resource: VITALS.toFHIR(patient, x, t => MI.isoTime(t, 60)) });
+        return respond({ resourceType: "Bundle", type: "searchset", total: entry.length, entry }, 200, FHIR_JSON);
       }
       if ((m = /^\/fhir\/Observation\/(\d+)$/.exec(path)) && method === "GET") {
         const row = await env.DB.prepare(`${SELECT_M} WHERE m.n = ? AND m.received > ?`).bind(Number(m[1]), Date.now() - KEEP_MS).first();

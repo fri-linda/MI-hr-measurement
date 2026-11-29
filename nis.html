@@ -7,20 +7,37 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <style>
-  .chartwrap { position: relative; }
-  canvas#chart { width: 100%; height: 240px; display: block; }
-  .legend { font-size: .8rem; color: var(--muted); margin: 4px 0 6px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; align-items: start; }
+  @media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .head h2 { margin: 0; }
+  .head .seg { margin: 0; }
+  .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  @media (max-width: 600px) { .vitals { grid-template-columns: 1fr 1fr; } }
+  .vital { text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid transparent; }
+  .vital.on { background: var(--accent-soft); border-color: var(--accent); }
+  .vital .name { display: block; font-size: .78rem; color: var(--muted); }
+  .vital .val { display: block; font-size: 1.25rem; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .vital .val small { font-size: .78rem; font-weight: 500; color: var(--muted); }
+  .vital .sub { display: block; font-size: .75rem; color: var(--muted); }
+  .vital .sub.bad { color: var(--bad); font-weight: 600; }
+  .detail h3 { margin: 0 0 2px; font-size: .95rem; }
+  .chartwrap { position: relative; margin-top: 6px; }
+  canvas#chart { width: 100%; height: 260px; display: block; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .78rem; color: var(--muted); margin: 8px 0 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
   .tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
          padding: 6px 8px; font-size: .78rem; box-shadow: 0 2px 8px rgba(0,0,0,.12); white-space: nowrap; }
-  .sim { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .sim { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .sim button { padding: 12px; font-weight: 600; text-align: left; }
   .sim button small { display: block; font-weight: 400; font-size: .78rem; color: var(--muted); margin-top: 2px; }
+  .tablewrap { max-height: 420px; overflow-y: auto; }
 </style>
 </head>
 <body>
-<main>
+<main class="wide">
   <header class="topbar">
-    <div class="brand">Hospital system (NIS)<small>Patient records with heart rate measurements</small></div>
+    <div class="brand">Hospital system (NIS)<small>Patient records with vital signs</small></div>
     <div class="account" id="account" hidden><span id="accountName"></span><button class="small" id="logoutBtn">Log out</button></div>
   </header>
 
@@ -37,58 +54,75 @@
   </div>
 
   <div id="app" hidden>
-    <div class="card" id="record">
-      <div class="row" style="justify-content:space-between; margin-bottom:4px">
-        <h2 style="margin:0" id="recordTitle">Patient record</h2>
-        <div class="row" id="teacherPick" hidden>
-          <select id="groupSel" aria-label="Group"></select>
-          <select id="patientSel" aria-label="Patient"></select>
+    <div class="layout">
+      <section class="card" id="record">
+        <div class="head">
+          <h2 id="recordTitle">My record</h2>
+          <div class="row">
+            <span class="row" id="teacherPick" hidden>
+              <select id="groupSel" aria-label="Group"></select>
+              <select id="patientSel" aria-label="Patient"></select>
+            </span>
+            <div class="seg" id="range">
+              <button data-h="24">24 hours</button>
+              <button data-h="72">3 days</button>
+              <button data-h="168" class="on">7 days</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <p class="note" id="recordNote" style="margin:0"></p>
-      <div id="recordBody" hidden>
-        <div class="stats" id="stats"></div>
-        <div class="legend" id="legend"></div>
-        <div class="chartwrap">
-          <canvas id="chart" role="img" aria-label="Heart rate of each measurement; the same values are in the table below"></canvas>
-          <div class="tip" id="tip" hidden></div>
+        <p class="note" id="recordNote" hidden></p>
+        <div id="recordBody">
+          <div class="vitals" id="vitals"></div>
+          <div class="detail">
+            <h3 id="detailTitle"></h3>
+            <p class="note" id="detailNote" style="margin:0"></p>
+            <div class="stats" id="stats"></div>
+            <div class="chartwrap">
+              <canvas id="chart" role="img" aria-label="Values over time; the same values are in the table below"></canvas>
+              <div class="tip" id="tip" hidden></div>
+            </div>
+            <div class="legend" id="legend"></div>
+            <details class="more"><summary id="tableTitle">All values</summary>
+              <div class="tablewrap"><table>
+                <thead><tr><th>Time</th><th>Value</th><th>Source</th><th></th></tr></thead>
+                <tbody id="mtable"></tbody>
+              </table></div>
+            </details>
+            <div class="row" style="margin-top:12px">
+              <button class="small" id="csvBtn">Download CSV</button>
+              <button class="small" id="fhirBtn">Download FHIR Bundle</button>
+            </div>
+          </div>
         </div>
-        <h3>Measurements</h3>
-        <table>
-          <thead><tr><th>Measured</th><th>Heart rate</th><th>SDNN</th><th>Sent</th><th></th></tr></thead>
-          <tbody id="mtable"></tbody>
-        </table>
-        <div class="row" style="margin-top:12px">
-          <button class="small" id="csvBtn">Download CSV</button>
-          <button class="small" id="fhirBtn">Download FHIR Bundle</button>
-        </div>
-      </div>
-    </div>
+      </section>
 
-    <div class="card" id="simCard">
-      <h2>Simulate a device</h2>
-      <p class="note" style="margin:0 0 12px">Each button makes a measuring device send one FHIR message to the server,
-        the same way Camera Pulse does. Accepted values are stored in your record and appear in the chart above;
-        an invalid message is rejected and the checks show why.</p>
-      <div class="sim" id="sim">
-        <button data-sim="normal">Normal value<small>60 to 100 /min</small></button>
-        <button data-sim="high">High value<small>above 100 /min</small></button>
-        <button data-sim="low">Low value<small>below 60 /min</small></button>
-        <button data-sim="invalid">Invalid message<small>one mistake inside</small></button>
-      </div>
-    </div>
+      <aside>
+        <div class="card" id="simCard">
+          <h2>Simulate a device</h2>
+          <p class="note" style="margin:0 0 12px">Each button makes a measuring device send one heart rate as a FHIR
+            message to the server, the same way Camera Pulse does. Accepted values appear in your record;
+            an invalid message is rejected and the checks show why.</p>
+          <div class="sim" id="sim">
+            <button data-sim="normal">Normal value<small>50 to 100 /min</small></button>
+            <button data-sim="high">High value<small>above 100 /min</small></button>
+            <button data-sim="low">Low value<small>below 50 /min</small></button>
+            <button data-sim="invalid">Invalid message<small>one mistake inside</small></button>
+          </div>
+        </div>
 
-    <div class="card" id="result" hidden>
-      <h2>Answer of the server</h2>
-      <p class="verdict" id="verdict"></p>
-      <h3>Checks</h3>
-      <table><tbody id="checks"></tbody></table>
-      <details class="more"><summary>Show the message sent</summary><pre id="sentMsg"></pre></details>
-      <details class="more"><summary>Show the request and the answer of the server</summary><pre id="answer"></pre></details>
+        <div class="card" id="result" hidden>
+          <h2>Answer of the server</h2>
+          <p class="verdict" id="verdict"></p>
+          <table><tbody id="checks"></tbody></table>
+          <details class="more"><summary>The message sent</summary><pre id="sentMsg"></pre></details>
+          <details class="more"><summary>The request and the answer of the server</summary><pre id="answer"></pre></details>
+        </div>
+      </aside>
     </div>
   </div>
 
-  <footer>Measurements are kept on the course server for 7 days; only you and the teacher can see them.
+  <footer>Your measurements are kept on the course server for 7 days; only you and the teacher can see them.
+    The other vital signs are simulated (a home monitor), the same for your patient ID every time.
     For teaching purposes only (Medical Informatics, FRI UNIZA).</footer>
 </main>
 

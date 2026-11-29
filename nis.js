@@ -1,49 +1,11 @@
-/* The page nis.html: login, the patient record, sending messages to the server by hand. */
+/* The page nis.html: the patient record and a simulated measuring device. Login is in login.js. */
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmtTime = ms => isFinite(ms) ? new Date(ms).toLocaleString([], { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) : "?";
-  const params = new URLSearchParams(location.search);
-  $("pulseLink").href = "index.html" + (params.get("server") ? "?server=" + encodeURIComponent(params.get("server")) : "");
 
-  let key = localStorage.getItem("nis-key") || "", me = null;      // me: the answer of GET /me
-  let rows = [];                                                    // measurements from the server
-
-  // ----- Login: username and password give a token, sent as "Authorization: Bearer <token>" -----
-
-  function show() {
-    $("loginForm").hidden = !!me; $("loggedIn").hidden = !me; $("app").hidden = !me;
-    if (!me) return;
-    $("whoAmI").textContent = me.teacher ? "the teacher" : `${me.username || "slip account"}, patient ID ${me.patient}`;
-    $("groupPick").hidden = $("patientPick").hidden = !me.teacher;
-    $("simCard").hidden = !!me.teacher;                 // the teacher has no record of their own
-  }
-  function loginError(msg) { $("loginErr").textContent = msg; $("loginErr").hidden = !msg; }
-  async function useToken(k) {
-    try {
-      const r = await MI.api("/me", { key: k });
-      if (!r.ok) { loginError(r.error); if (r.status === 401) localStorage.removeItem("nis-key"); return; }
-      key = k; me = r.data; localStorage.setItem("nis-key", k); loginError("");
-      if (me.teacher) $("groupSel").innerHTML = me.groups.map(g => `<option>${esc(g.group)}</option>`).join("");
-      show(); refresh();
-    } catch (e) { loginError("The hospital server cannot be reached: " + e.message); }
-  }
-  $("loginBtn").onclick = async () => {
-    const code = $("keyIn").value.trim();
-    if (code) return useToken(code);
-    try {
-      const r = await MI.api("/login", { method: "POST", body: { username: $("userIn").value.trim(), password: $("passIn").value } });
-      $("passIn").value = "";
-      if (r.ok) return useToken(r.data.token);
-      loginError(r.error);
-    } catch (e) { loginError("The hospital server cannot be reached: " + e.message); }
-  };
-  $("logoutBtn").onclick = () => {
-    if (key) MI.api("/logout", { method: "POST", key }).catch(() => {});
-    key = ""; me = null; rows = []; localStorage.removeItem("nis-key");
-    $("patientSel").innerHTML = ""; $("result").hidden = true; show();
-  };
+  let me = null, rows = [];                     // me: the answer of GET /me; rows: measurements from the server
 
   // ----- The patient record -----
 
@@ -53,8 +15,8 @@
     busy = true;
     try {
       const q = me.teacher ? "?group=" + encodeURIComponent($("groupSel").value || "") : "";
-      const r = await MI.api("/measurements" + q, { key });
-      if (r.status === 401) { $("logoutBtn").click(); loginError("You were logged out. Log in again."); return; }
+      const r = await MI.api("/measurements" + q, { key: Login.token });
+      if (r.status === 401) { Login.logout(); return; }
       rows = r.ok ? r.data.measurements : [];
       fillPatients();
       renderRecord();
@@ -66,19 +28,20 @@
   // A student sees only their own record, the teacher chooses a patient of the group
   function fillPatients() {
     const list = me.teacher ? [...new Set(rows.map(x => x.patient))].sort() : [me.patient], cur = $("patientSel").value;
-    const html = list.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+    const html = list.map(p => `<option value="${esc(p)}">patient ${esc(p)}</option>`).join("");
     if ($("patientSel").innerHTML !== html) $("patientSel").innerHTML = html;
     if (list.includes(cur)) $("patientSel").value = cur;
   }
 
   let shownKey = "";
   function renderRecord() {
+    if (!me) return;
     const patient = $("patientSel").value;
     const list = rows.filter(x => x.patient === patient).sort((a, b) => a.timeMs - b.timeMs);
-    $("recordTitle").textContent = patient ? `Record of patient ${patient}` : "Patient record";
-    $("recordNote").textContent = !patient ? (me.teacher ? "No patients with measurements in this group yet." : "")
+    $("recordTitle").textContent = me.teacher ? "Patient records" : "My record";
+    $("recordNote").textContent = !patient ? "No patients with measurements in this group yet."
       : list.length ? `${list.length} measurement(s) from the last ${me.keptDays || 7} days.`
-      : "No measurements yet. Send one from Camera Pulse.";
+      : "No measurements yet. Send one from Camera Pulse or with the simulator below.";
     $("recordBody").hidden = !list.length;
     if (!list.length) { shownKey = ""; return; }
     // redraw only when something changed (the list is refreshed every 5 seconds)
@@ -98,15 +61,14 @@
       `${mark("t", "var(--bad)")} outside it.`;
     drawChart(list);
 
-    const own = !me.teacher;
     $("mtable").innerHTML = list.slice().reverse().map(x =>
       `<tr><td>${esc(fmtTime(x.timeMs))}</td>` +
       `<td class="${x.bpm < 60 || x.bpm > 100 ? "bpm-out" : ""}">${Math.round(x.bpm)} /min</td>` +
-      `<td>${x.sdnn === null ? "–" : Math.round(x.sdnn) + " ms"}</td><td>${esc(x.format)}, ${esc(x.via)}</td>` +
-      `<td>${own || me.teacher ? `<button class="x" title="Delete this measurement" data-del="${x.n}">✕</button>` : ""}</td></tr>`).join("");
+      `<td>${x.sdnn === null ? "–" : Math.round(x.sdnn) + " ms"}</td><td>${esc(x.via)}</td>` +
+      `<td><button class="x" title="Delete this measurement" data-del="${x.n}">✕</button></td></tr>`).join("");
   }
 
-  // Heart rate of each measurement in order: one series, the usual range as a band
+  // Heart rate of each measurement in order; within 60 to 100 a circle, outside a red triangle
   let chartPts = [];
   function drawChart(list) {
     const c = $("chart"), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
@@ -131,7 +93,6 @@
     ctx.strokeStyle = series; ctx.lineWidth = 2; ctx.beginPath();
     list.forEach((x, i) => i ? ctx.lineTo(X(i), Y(x.bpm)) : ctx.moveTo(X(i), Y(x.bpm))); ctx.stroke();
     chartPts = list.map((x, i) => ({ x: X(i), y: Y(x.bpm), m: x }));
-    // within 60 to 100: a circle; outside: a red triangle (not colour alone)
     for (const p of chartPts) {
       const out = p.m.bpm < 60 || p.m.bpm > 100;
       ctx.beginPath();
@@ -154,75 +115,62 @@
   $("chart").onmousemove = e => tipAt(e.clientX, e.clientY);
   $("chart").onclick = e => tipAt(e.clientX, e.clientY);
   $("chart").onmouseleave = () => { $("tip").hidden = true; };
-  addEventListener("resize", () => { if (me) renderRecord(); });
+  addEventListener("resize", renderRecord);
+  $("patientSel").onchange = renderRecord;
+  $("groupSel").onchange = () => { $("patientSel").innerHTML = ""; refresh(); };
 
-  // ----- Export -----
+  // ----- Export and deleting -----
   function download(name, text, type) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
   }
   $("csvBtn").onclick = () => {
     const p = $("patientSel").value, list = rows.filter(x => x.patient === p).sort((a, b) => a.timeMs - b.timeMs);
-    const csv = ["patient,measured_utc,heart_rate_per_min,sdnn_ms,duration_s,format"]
-      .concat(list.map(x => [x.patient, new Date(x.timeMs).toISOString(), x.bpm, x.sdnn ?? "", x.dur, `"${x.format}"`].join(",")));
+    const csv = ["patient,measured_utc,heart_rate_per_min,sdnn_ms,duration_s"]
+      .concat(list.map(x => [x.patient, new Date(x.timeMs).toISOString(), x.bpm, x.sdnn ?? "", x.dur].join(",")));
     download(`${p}.csv`, csv.join("\n"), "text/csv");
   };
   $("fhirBtn").onclick = async () => {
     const p = $("patientSel").value;
     const q = "?patient=" + encodeURIComponent(p) + (me.teacher ? "&group=" + encodeURIComponent($("groupSel").value) : "");
-    const r = await MI.api("/fhir/Observation" + q, { key });
+    const r = await MI.api("/fhir/Observation" + q, { key: Login.token });
     if (r.ok) download(`${p}-fhir-bundle.json`, JSON.stringify(r.data, null, 2), "application/fhir+json"); else alert(r.error);
   };
   $("mtable").onclick = async e => {
     const n = e.target.dataset.del;
     if (!n || !confirm("Delete this measurement?")) return;
-    const r = await MI.api("/measurements/" + n, { method: "DELETE", key });
+    const r = await MI.api("/measurements/" + n, { method: "DELETE", key: Login.token });
     if (!r.ok) alert(r.error);
     refresh();
   };
 
   // ----- Simulating a device -----
 
-  let simFmt = "fhir";
   const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-  // A message with a value in the chosen range, or with one mistake
+  // A FHIR Observation with a value in the chosen range, or with one mistake
   function simulated(kind) {
     const bpm = kind === "high" ? rnd(101, 150) : kind === "low" ? rnd(40, 59) : rnd(60, 100);
     const m = { patient: me.patient, bpm, sdnn: rnd(25, 80), start: Date.now() - 30000, dur: 30, tz: -new Date().getTimezoneOffset() };
     m.id = "SIM-" + Math.random().toString(36).slice(2, 10).toUpperCase();
-    if (simFmt === "fhir") {
-      const o = JSON.parse(MI.buildFHIR(m));
-      if (kind === "invalid") {
-        const mistakes = [
-          () => { o.valueQuantity.code = "bpm"; },                            // not a UCUM unit
-          () => { delete o.subject; },                                        // no patient
-          () => { o.valueQuantity.value = String(bpm); },                     // a text, not a number
-          () => { o.effectivePeriod.start = o.effectivePeriod.start.slice(0, 19); },   // no time zone
-          () => { o.valueQuantity.value = bpm * 10; },                        // impossible value
-          () => { o.code.coding[0].code = "8480-6"; },                        // LOINC of systolic pressure
-        ];
-        mistakes[rnd(0, mistakes.length - 1)]();
-      }
-      return JSON.stringify(o, null, 2);
-    }
-    let h = MI.buildHL7(m).replace(/\r/g, "\n");
+    const o = JSON.parse(MI.buildFHIR(m));
     if (kind === "invalid") {
       const mistakes = [
-        () => h.replace("/min^beats per minute^UCUM", "bpm^^UCUM"),                // not a UCUM unit
-        () => h.replace(/PID\|1\|\|[^\n]*/, "PID|1||^^^FRI^PI"),                    // no patient
-        () => h.replace(`||${bpm}|/min`, `||${bpm} bpm|/min`),                      // a text, not a number
-        () => h.replace(`||${bpm}|/min`, `||${bpm * 10}|/min`),                     // impossible value
-        () => h.replace("OBX|1|NM|8867-4^Heart rate^LN", "OBX|1|NM|8480-6^Heart rate^LN"),   // wrong LOINC
-        () => h.replace("ORU^R01^ORU_R01", "ADT^A01^ADT_A01"),                      // not an observation result
+        () => { o.valueQuantity.code = "bpm"; },                                    // not a UCUM unit
+        () => { delete o.subject; },                                                // no patient
+        () => { o.valueQuantity.value = String(bpm); },                             // a text, not a number
+        () => { o.effectivePeriod.start = o.effectivePeriod.start.slice(0, 19); },  // no time zone
+        () => { o.valueQuantity.value = bpm * 10; },                                // impossible value
+        () => { o.code.coding[0].code = "8480-6"; },                                // LOINC of systolic pressure
+        () => { o.resourceType = "Patient"; },                                      // not an Observation
       ];
-      h = mistakes[rnd(0, mistakes.length - 1)]();
+      mistakes[rnd(0, mistakes.length - 1)]();
     }
-    return h;
+    return JSON.stringify(o, null, 2);
   }
   async function simulate(kind) {
     const text = simulated(kind);
     let r;
-    try { r = await MI.send(text, key, "from the device simulator"); }
+    try { r = await MI.send(text, Login.token, "device simulator"); }
     catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
     const refused = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found" }[r.status];
     showResult(text, r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
@@ -240,15 +188,14 @@
       `<tr><td class="st s-error">✗</td><td>Not checked</td><td>The server refused the request before reading its content: see its answer below.</td></tr>`;
     $("answer").textContent = answer;
   }
-  document.querySelectorAll("#simFmt button").forEach(b => b.onclick = () => {
-    simFmt = b.dataset.f;
-    document.querySelectorAll("#simFmt button").forEach(x => x.classList.toggle("on", x === b));
-  });
   document.querySelectorAll("#sim button").forEach(b => b.onclick = () => simulate(b.dataset.sim));
 
-  $("patientSel").onchange = renderRecord;
-  $("groupSel").onchange = () => { $("patientSel").innerHTML = ""; refresh(); };
-
-  show();
-  if (key) useToken(key);
+  Login.init({ allowTeacher: true, onChange: m => {
+    me = m; rows = []; $("result").hidden = true; $("patientSel").innerHTML = ""; shownKey = "";
+    if (!me) return;
+    $("teacherPick").hidden = !me.teacher;
+    $("simCard").hidden = !!me.teacher;          // the teacher has no record of their own
+    if (me.teacher) $("groupSel").innerHTML = me.groups.map(g => `<option>${esc(g.group)}</option>`).join("");
+    refresh();
+  } });
 })();

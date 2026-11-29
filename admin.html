@@ -3,34 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hospital server – accounts (teacher)</title>
+<title>Hospital system – accounts (teacher)</title>
 <link rel="icon" href="data:,">
 <meta name="robots" content="noindex">
+<link rel="stylesheet" href="style.css">
 <style>
-  :root { --bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #667085; --accent: #1f6feb; --bad: #d92d20;
-          --line: #e4e7ec; --code: #f2f4f7; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 900px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 1.3rem; margin: 4px 0 12px; } h2 { font-size: 1rem; margin: 0 0 10px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  input, button, select { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 8px 12px; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button.small { padding: 4px 9px; font-size: .82rem; }
-  label { font-size: .85rem; color: var(--muted); }
-  .note { font-size: .82rem; color: var(--muted); }
-  .err { color: var(--bad); }
-  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
-  th, td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 500; }
+  main { max-width: 900px; }
+  .row label { display: inline-flex; align-items: center; gap: 6px; }
+  #accounts td { vertical-align: middle; }
   .slips { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
   .slip { border: 1px dashed #98a2b3; padding: 12px 14px; display: flex; gap: 12px; align-items: center; break-inside: avoid; background: #fff; color: #000; }
   .slip canvas { flex: 0 0 auto; }
   .slip .who { font-size: 1.05rem; font-weight: 700; }
   .slip .key { font-family: ui-monospace, Consolas, monospace; font-size: 1.15rem; font-weight: 700; letter-spacing: .05em; margin: 4px 0; }
   .slip .small { font-size: .72rem; line-height: 1.35; color: #333; }
-  [hidden] { display: none !important; }
   @media print {
     body { background: #fff; } main { max-width: none; padding: 0; }
     .noprint { display: none !important; }
@@ -40,34 +26,51 @@
 </head>
 <body>
 <main>
-  <h1 class="noprint">Hospital server: student accounts</h1>
+  <header class="topbar noprint">
+    <div class="brand">Hospital system: accounts<small>For the teacher</small></div>
+    <div class="account" id="account" hidden><b>Teacher</b><button class="small" id="logoutBtn">Log out</button></div>
+  </header>
 
-  <div class="card noprint" id="loginCard">
-    <h2>Teacher key</h2>
-    <div class="row">
-      <input id="tkey" type="password" placeholder="teacher key" autocomplete="off" style="width:22em">
-      <button class="primary" id="loginBtn">Log in</button>
-    </div>
-    <p class="note">The key is kept only in this browser tab (session storage) and sent to the server as a bearer token.</p>
-    <p class="err" id="loginErr" hidden></p>
+  <div class="card login noprint" id="loginCard">
+    <h2>Log in</h2>
+    <form onsubmit="return false">
+      <label>Teacher key<input id="tkey" type="password" autocomplete="off"></label>
+      <button class="primary wide" id="loginBtn">Log in</button>
+      <p class="err" id="loginErr" hidden></p>
+      <p class="note" style="margin:10px 0 0">The key is kept only in this browser tab.</p>
+    </form>
   </div>
 
   <div id="app" hidden>
     <div class="card noprint">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Extra accounts with printed slips</h2>
-        <button class="small" id="logoutBtn">Log out</button>
+      <div class="row" style="justify-content:space-between; margin-bottom:8px">
+        <h2 style="margin:0">Accounts</h2>
+        <div class="row">
+          <select id="groupSel" aria-label="Group"></select>
+          <button class="small" id="refreshBtn">Refresh</button>
+          <button class="small" id="delGroupBtn">Delete this group</button>
+        </div>
       </div>
-      <div class="row" style="margin-top:10px">
+      <table>
+        <thead><tr><th>Login</th><th>Patient ID</th><th>Group</th><th>Measurements (7 days)</th><th>Last received</th><th></th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+      <p class="note" id="accEmpty">No accounts.</p>
+      <p class="note" style="margin:10px 0 0">Students from the list log in with their LDAP login and UPN number
+        (imported with <code>server/import-students.js</code>). To see the measurements of a group, log in to the
+        <a id="nisLink" href="nis.html" target="_blank">hospital system</a> with the teacher key.</p>
+    </div>
+
+    <div class="card noprint">
+      <h2>Extra accounts with printed slips</h2>
+      <p class="note" style="margin:0 0 10px">For anyone not on the list, e.g. a guest. Each gets a patient ID and an
+        access code. The server keeps only a hash of the code, so <b>print or download the slips right away</b>;
+        later a code can only be replaced by a new one. Accounts end on 14. 2. 2027.</p>
+      <div class="row">
         <label>Group <input id="newGroup" placeholder="UT-0900" maxlength="24" style="width:9em"></label>
-        <label>Number of accounts <input id="newCount" type="number" min="1" max="60" value="25" style="width:6em"></label>
+        <label>Number <input id="newCount" type="number" min="1" max="60" value="1" style="width:5em"></label>
         <button class="primary" id="createBtn">Generate</button>
       </div>
-      <p class="note">Students from the list log in with their LDAP login and UPN number (imported with
-        <code>server/import-students.js</code>). Here you can add accounts for anyone not on the list, e.g. a guest.
-        Each gets a patient ID and an access code. The server keeps only a hash of the code,
-        so <b>print or download the slips right away</b>: later a code can only be replaced by a new one.
-        Accounts end on 14. 2. 2027, measurements are deleted 7 days after they arrive.</p>
       <p class="err" id="createErr" hidden></p>
     </div>
 
@@ -81,24 +84,6 @@
         </div>
       </div>
       <div class="slips" id="slips"></div>
-    </div>
-
-    <div class="card noprint">
-      <div class="row" style="justify-content:space-between; margin-bottom:8px">
-        <h2 style="margin:0">Accounts</h2>
-        <div class="row">
-          <label>Group <select id="groupSel"></select></label>
-          <button class="small" id="refreshBtn">Refresh</button>
-          <button class="small" id="delGroupBtn">Delete this group</button>
-        </div>
-      </div>
-      <table>
-        <thead><tr><th>Login</th><th>Patient</th><th>Group</th><th>Measurements (7 days)</th><th>Last received</th><th></th></tr></thead>
-        <tbody id="accounts"></tbody>
-      </table>
-      <p class="note" id="accEmpty">No accounts.</p>
-      <p class="note">The ward of a group in the hospital system: log in there with the teacher key.
-        <a id="nisLink" href="nis.html" target="_blank">Open the hospital system</a></p>
     </div>
   </div>
 </main>
@@ -122,7 +107,7 @@
       $("loginErr").hidden = false; return;
     }
     sessionStorage.setItem("nis-teacher", key);
-    $("loginCard").hidden = true; $("app").hidden = false;
+    $("loginCard").hidden = true; $("app").hidden = false; $("account").hidden = false;
     fillGroups(r.data.groups);
     loadAccounts();
   }
@@ -139,7 +124,7 @@
     $("accEmpty").hidden = list.length > 0;
     $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.username || "(slip)")}</td><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
       `<td>${a.lastReceived ? esc(new Date(a.lastReceived).toLocaleString()) : "–"}</td>` +
-      `<td><button class="small" data-reset="${esc(a.patient)}">New code</button> <button class="small" data-del="${esc(a.patient)}">Delete</button></td></tr>`).join("");
+      `<td style="white-space:nowrap">${a.username ? "" : `<button class="small" data-reset="${esc(a.patient)}">New code</button> `}<button class="small" data-del="${esc(a.patient)}">Delete</button></td></tr>`).join("");
   }
 
   // ----- Slips -----

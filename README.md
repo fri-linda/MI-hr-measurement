@@ -6,14 +6,16 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
   The video is evaluated in the browser and never uploaded.
   https://fri-linda.github.io/MI-hr-measurement/
 - **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export) and a device simulator
-  (normal, high, low value or an invalid message, as FHIR or HL7 v2) with the checks and the answer of the server.
+  (normal, high, low value or an invalid message) with the checks and the answer of the server.
   https://fri-linda.github.io/MI-hr-measurement/nis.html
 
 ## The hospital server
 
 `server/` is a Cloudflare Worker with a D1 database in the EU jurisdiction:
-https://mi-nis.mi-nis-server.workers.dev. Camera Pulse sends the result there, the NIS page shows the
-patient record from there.
+https://mi-nis.mi-nis-server.workers.dev. Camera Pulse sends the result there as a FHIR Observation, the NIS
+page shows the patient record from there. The pages use only FHIR; the server also accepts HL7 v2 ORU^R01
+at `/hl7`, e.g. for students' own programs. One login (stored in the browser) works on both pages;
+the shared look is in `style.css`, the login in `login.js`.
 
 Students log in with their LDAP login and UPN number. The accounts are imported from a list
 (never commit it, it contains logins and UPN numbers):

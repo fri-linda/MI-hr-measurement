@@ -87,7 +87,7 @@
       if (a.length && q.lo === undefined) {
         const d = last.v - a[0].v; sub = `change ${d >= 0 ? "+" : ""}${d.toFixed(q.dec)} ${q.unit}`;
       } else if (a.length) {
-        const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside the range</span>` : `all ${a.length} within the range`;
+        const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside</span>` : `all ${a.length} in range`;
       }
       if (k === "own" && !a.length) sub = "none yet: Camera Pulse or the simulator";
       return `<button class="vital${k === "own" ? " own" : ""}${k === sel ? " on" : ""}" data-p="${k}" style="--c: ${colorVar(k)}"><span class="name">${esc(q.name)}</span>` +
@@ -288,12 +288,12 @@
     const v = $("verdict");
     v.className = "verdict " + (!accepted ? "bad" : dup ? "dup" : "ok");
     v.textContent = title || (!accepted ? "Rejected: the message was not stored" : dup ? "Received before: not stored again" : "Accepted and stored in your record");
-    $("sentMsg").textContent = text;
+    $("sentMsg").innerHTML = MI.highlight(text);
     const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
     $("checks").innerHTML = checks.map(c =>
       `<tr><td class="st s-${esc(c.status)}">${sym[c.status] || "?"}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("") ||
       `<tr><td class="st s-error">✗</td><td>Not checked</td><td>The server refused the request before reading its content.</td></tr>`;
-    $("answer").textContent = answer;
+    $("answer").innerHTML = MI.highlight(answer);
   }
   document.querySelectorAll("#sim button").forEach(b => b.onclick = () => simulate(b.dataset.sim));
 

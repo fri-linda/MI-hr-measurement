@@ -116,7 +116,28 @@ const MI = (() => {
              answer: head.join("\n") + "\n\n" + body.replace(/\r/g, "\n") };
   }
 
-  return { buildFHIR, buildHL7, messageId, isoTime, hl7Time, server, validGroup, normKey, api, send };
+  // A message as coloured HTML: JSON keys, strings, numbers, true/false/null, and HTTP lines
+  function highlight(text) {
+    const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+    const TOKEN = /"(?:\\.|[^"\\])*"(\s*:)?|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b/g;
+    const json = line => {
+      let out = "", last = 0;
+      line.replace(TOKEN, (m, colon, i) => {
+        const cls = m[0] === '"' ? (colon ? "j-key" : "j-str") : /^[tfn]/.test(m) ? "j-lit" : "j-num";
+        const body = colon ? m.slice(0, m.length - colon.length) : m;
+        out += esc(line.slice(last, i)) + `<span class="${cls}">${esc(body)}</span>` + (colon ? esc(colon) : "");
+        last = i + m.length;
+        return m;
+      });
+      return out + esc(line.slice(last));
+    };
+    return text.split("\n").map(line =>
+      /^(POST|GET|PUT|DELETE) |^HTTP\/\d/.test(line) ? `<span class="h-line">${esc(line)}</span>`
+      : /^[A-Za-z-]+: /.test(line) ? line.replace(/^([A-Za-z-]+:)(.*)$/, (m, k, v) => `<span class="h-name">${esc(k)}</span>${esc(v)}`)
+      : json(line)).join("\n");
+  }
+
+  return { buildFHIR, buildHL7, messageId, highlight, isoTime, hl7Time, server, validGroup, normKey, api, send };
 })();
 
 if (typeof module !== "undefined") module.exports = MI;

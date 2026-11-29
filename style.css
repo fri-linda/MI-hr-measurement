@@ -18,7 +18,7 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, san
        background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; line-height: 1.4; }
 main { max-width: 820px; margin: 0 auto; padding: 0 16px 40px; }
 main.narrow { max-width: 560px; }
-main.wide { max-width: 1280px; }
+main.wide { max-width: 1600px; }
 h2 { font-size: 1.02rem; margin: 0 0 10px; }
 h3 { font-size: .9rem; margin: 14px 0 6px; }
 a { color: var(--accent); }
@@ -72,7 +72,19 @@ details.more > summary::after { content: ""; width: 7px; height: 7px; border: so
                                 transform: rotate(45deg); margin: 0 4px 3px 12px; transition: transform .15s; }
 details.more[open] > summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
 details.more > :not(summary) { margin: 0 12px 12px; }
-details.more pre { background: var(--card); }
+details.more /* coloured messages (MI.highlight) */
+.j-key { color: #0550ae; } .j-str { color: #0a6b3d; } .j-num { color: #953800; } .j-lit { color: #cf222e; }
+.h-line { color: #6f42c1; font-weight: 700; } .h-name { color: var(--muted); font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .j-key { color: #79c0ff; } .j-str { color: #7ee2a8; } .j-num { color: #ffa657; } .j-lit { color: #ff7b72; } .h-line { color: #d2a8ff; }
+}
+pre { background: var(--card); }
+/* coloured messages (MI.highlight) */
+.j-key { color: #0550ae; } .j-str { color: #0a6b3d; } .j-num { color: #953800; } .j-lit { color: #cf222e; }
+.h-line { color: #6f42c1; font-weight: 700; } .h-name { color: var(--muted); font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .j-key { color: #79c0ff; } .j-str { color: #7ee2a8; } .j-num { color: #ffa657; } .j-lit { color: #ff7b72; } .h-line { color: #d2a8ff; }
+}
 pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 10px;
       font-size: .72rem; line-height: 1.45; overflow-x: auto; white-space: pre; margin: 0 0 8px; }
 .verdict { font-weight: 700; font-size: 1.02rem; margin: 0 0 8px; }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Camera Pulse – heart rate from a video</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <style>
   ol { margin: 0; padding-left: 20px; font-size: .92rem; }
   ol li { margin: 5px 0; }
@@ -159,8 +159,8 @@
     For teaching purposes only (Medical Informatics, FRI UNIZA). Not a medical device.</footer>
 </main>
 
-<script src="messages.js?v=9"></script>
-<script src="login.js?v=9"></script>
+<script src="messages.js?v=10"></script>
+<script src="login.js?v=10"></script>
 
 <script>
 "use strict";
@@ -583,7 +583,7 @@ if (typeof document !== "undefined") (() => {
     return m;
   }
   function showMessage() {
-    if (result && result.s) $("msgText").textContent = MI.buildFHIR(measurement(), true);
+    if (result && result.s) $("msgText").innerHTML = MI.highlight(MI.buildFHIR(measurement(), true));
   }
 
   const params = new URLSearchParams(location.search);
@@ -598,7 +598,7 @@ if (typeof document !== "undefined") (() => {
       const r = await MI.send(MI.buildFHIR(m, true), Login.token, "from Camera Pulse");
       v.className = "verdict " + (!r.accepted ? "bad" : r.dup ? "dup" : "ok");
       v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : "Stored in your record";
-      $("serverAnswer").textContent = r.request + "\n\n" + r.answer;
+      $("serverAnswer").innerHTML = MI.highlight(r.request + "\n\n" + r.answer);
       $("recordLinkP").hidden = !r.accepted;
     } catch (e) {
       v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;

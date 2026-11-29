@@ -6,7 +6,7 @@
 <title>Hospital system – accounts (teacher)</title>
 <link rel="icon" href="data:,">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <style>
   main { max-width: 900px; }
   .row label { display: inline-flex; align-items: center; gap: 6px; }
@@ -28,13 +28,16 @@
 <main>
   <header class="topbar noprint">
     <div class="brand">Hospital information system<small>Account administration</small></div>
-    <div class="account" id="account" hidden><b>Teacher</b><button class="small" id="logoutBtn">Sign out</button></div>
+    <div class="account" id="account" hidden><span id="accountName"><b>Teacher</b></span><button class="small" id="logoutBtn">Sign out</button></div>
   </header>
 
   <div class="card login noprint" id="loginCard">
     <h2>Sign in</h2>
     <form onsubmit="return false">
-      <label>Teacher key<input id="tkey" type="password" autocomplete="off"></label>
+      <label>Username<input id="tuser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <label>Password<input id="tpass" type="password" autocomplete="current-password"></label>
+      <details><summary>Sign in with the teacher key</summary>
+        <input id="tkey" type="password" autocomplete="off"></details>
       <button class="primary wide" id="loginBtn">Sign in</button>
       <p class="err" id="loginErr" hidden></p>
       <p class="note" style="margin:10px 0 0">The key is stored only for the current browser tab.</p>
@@ -88,8 +91,8 @@
   </div>
 </main>
 
-<script src="messages.js?v=15"></script>
-<script src="vendor/qrcode.js?v=15"></script>
+<script src="messages.js?v=16"></script>
+<script src="vendor/qrcode.js?v=16"></script>
 <script>
 "use strict";
 (() => {
@@ -103,9 +106,10 @@
   async function login() {
     const r = await MI.api("/me", { key });
     if (!r.ok || !r.data.teacher) {
-      $("loginErr").textContent = r.ok ? "This is a student access code, not the teacher key." : r.error;
-      $("loginErr").hidden = false; return;
+      $("loginErr").textContent = r.ok ? "This account is not a teacher account." : r.error;
+      $("loginErr").hidden = false; sessionStorage.removeItem("nis-teacher"); return;
     }
+    if (r.data.username) $("accountName").innerHTML = `<b>${esc(r.data.username)}</b> · teacher`;
     sessionStorage.setItem("nis-teacher", key);
     $("loginCard").hidden = true; $("app").hidden = false; $("account").hidden = false;
     fillGroups(r.data.groups);
@@ -122,7 +126,7 @@
     const r = await MI.api("/admin/accounts" + (g ? "?group=" + encodeURIComponent(g) : ""), { key });
     const list = r.ok ? r.data.accounts : [];
     $("accEmpty").hidden = list.length > 0;
-    $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.username || "(slip)")}</td><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
+    $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.username || "(slip)")}${a.role === "teacher" ? " · teacher" : ""}</td><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
       `<td>${a.lastReceived ? esc(new Date(a.lastReceived).toLocaleString()) : "–"}</td>` +
       `<td style="white-space:nowrap">${a.username ? "" : `<button class="small" data-reset="${esc(a.patient)}">New code</button> `}<button class="small" data-del="${esc(a.patient)}">Delete</button></td></tr>`).join("");
   }
@@ -162,9 +166,19 @@
   }
 
   // ----- Actions -----
-  $("loginBtn").onclick = () => { key = $("tkey").value.trim(); login(); };
-  $("tkey").onkeydown = e => { if (e.key === "Enter") $("loginBtn").click(); };
-  $("logoutBtn").onclick = () => { sessionStorage.removeItem("nis-teacher"); location.reload(); };
+  // username and password of a teacher account give a token; the teacher key is used as it is
+  $("loginBtn").onclick = async () => {
+    $("loginErr").hidden = true;
+    if ($("tkey").value.trim()) { key = $("tkey").value.trim(); return login(); }
+    const r = await MI.api("/login", { method: "POST", body: { username: $("tuser").value.trim(), password: $("tpass").value } });
+    $("tpass").value = "";
+    if (!r.ok) { $("loginErr").textContent = r.error; $("loginErr").hidden = false; return; }
+    key = r.data.token; login();
+  };
+  $("logoutBtn").onclick = () => {
+    if (!key.startsWith("T-")) MI.api("/logout", { method: "POST", key }).catch(() => {});
+    sessionStorage.removeItem("nis-teacher"); location.reload();
+  };
   $("createBtn").onclick = async () => {
     $("createErr").hidden = true;
     const group = $("newGroup").value.trim(), count = Number($("newCount").value);

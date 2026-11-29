@@ -16,7 +16,8 @@
  *   GET    /fhir/Observation[?patient=P]                     -> FHIR Bundle (searchset), including the vital signs
  *   GET    /fhir/Observation/N
  * Teacher (TEACHER_KEY, a Cloudflare secret):
- *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group"}]}  (at most 25 at once)
+ *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group", "role"}]}  (at most 25 at once;
+ *          role "teacher" makes a teacher account, which signs in with its password instead of the teacher key)
  *   POST   /admin/accounts {"group": "UT-0900", "count": 25} -> new slip accounts with their access codes
  *   GET    /admin/accounts[?group=G]
  *   POST   /admin/accounts/P/key                             -> a new access code (the old one stops working)
@@ -96,7 +97,7 @@ async function who(request, env) {
   const h = await sha256(MI.normKey(key));
   const s = await env.DB.prepare(`SELECT a.* FROM session s JOIN account a ON a.id = s.account
                                   WHERE s.token_hash = ? AND s.expires > ? AND a.expires > ?`).bind(h, now, now).first();
-  if (s) return { account: s, session: h };
+  if (s) return s.role === "teacher" ? { teacher: true, account: s, session: h } : { account: s, session: h };
   const account = await env.DB.prepare("SELECT * FROM account WHERE key_hash = ? AND expires > ?").bind(h, now).first();
   return account ? { account } : { error: "Unknown or expired login: log in again." };
 }
@@ -138,21 +139,22 @@ async function importAccounts(env, body) {
   const now = Date.now(), out = [];
   for (const s of list) {
     const username = String(s.username || "").trim().toLowerCase(), password = String(s.password || "").trim(), group = String(s.group || "").trim();
+    const role = s.role === "teacher" ? "teacher" : "student";
     if (!/^[a-z0-9._-]{1,40}$/.test(username) || !password || password.length > 64 || !MI.validGroup(group)) {
       out.push({ username, error: "invalid username, password or group" }); continue;
     }
     const salt = newSalt(), hash = await passHash(salt, password);
     const old = await env.DB.prepare("SELECT id, patient FROM account WHERE username = ?").bind(username).first();
     if (old) {
-      await env.DB.prepare("UPDATE account SET grp = ?, pass_salt = ?, pass_hash = ?, fails = 0, locked_until = 0, expires = ? WHERE id = ?")
-                  .bind(group, salt, hash, ACCOUNTS_UNTIL, old.id).run();
-      out.push({ username, patient: old.patient, group, status: "updated" }); continue;
+      await env.DB.prepare("UPDATE account SET grp = ?, role = ?, pass_salt = ?, pass_hash = ?, fails = 0, locked_until = 0, expires = ? WHERE id = ?")
+                  .bind(group, role, salt, hash, ACCOUNTS_UNTIL, old.id).run();
+      out.push({ username, patient: old.patient, group, role, status: "updated" }); continue;
     }
     for (let attempt = 0; attempt < 20; attempt++) {
       const patient = newPatient();
-      const r = await env.DB.prepare(`INSERT OR IGNORE INTO account (grp, patient, username, pass_salt, pass_hash, created, expires)
-                                      VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(group, patient, username, salt, hash, now, ACCOUNTS_UNTIL).run();
-      if (r.meta.changes) { out.push({ username, patient, group, status: "created" }); break; }
+      const r = await env.DB.prepare(`INSERT OR IGNORE INTO account (grp, role, patient, username, pass_salt, pass_hash, created, expires)
+                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(group, role, patient, username, salt, hash, now, ACCOUNTS_UNTIL).run();
+      if (r.meta.changes) { out.push({ username, patient, group, role, status: "created" }); break; }
     }
   }
   return respond({ accounts: out });
@@ -262,7 +264,7 @@ async function createAccounts(env, body) {
 async function listAccounts(env, url) {
   const g = url.searchParams.get("group");
   const { results } = await env.DB.prepare(
-    `SELECT a.patient, a.username, a.grp AS "group", a.created, a.expires,
+    `SELECT a.patient, a.username, a.role, a.grp AS "group", a.created, a.expires,
             (SELECT COUNT(*) FROM measurement m WHERE m.account = a.id AND m.received > ?) AS measurements,
             (SELECT MAX(received) FROM measurement m WHERE m.account = a.id) AS lastReceived
      FROM account a ${g ? "WHERE a.grp = ?" : ""} ORDER BY a.grp, a.username, a.patient`)
@@ -322,7 +324,7 @@ export default {
       if (path === "/me" && method === "GET") {
         if (user.teacher) {
           const { results } = await env.DB.prepare(`SELECT grp AS "group", COUNT(*) AS accounts FROM account GROUP BY grp ORDER BY grp`).all();
-          return respond({ teacher: true, groups: results, keptDays: KEEP_MS / 86400000 });
+          return respond({ teacher: true, username: user.account ? user.account.username : null, groups: results, keptDays: KEEP_MS / 86400000 });
         }
         const a = user.account;
         return respond({ username: a.username, patient: a.patient, group: a.grp, expires: a.expires, keptDays: KEEP_MS / 86400000 });

@@ -7,6 +7,7 @@
 CREATE TABLE IF NOT EXISTS account (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   grp          TEXT    NOT NULL,                 -- group, e.g. UT-0900
+  role         TEXT    NOT NULL DEFAULT 'student', -- student or teacher (a teacher signs in with a password instead of the teacher key)
   patient      TEXT    NOT NULL UNIQUE,          -- patient identifier, e.g. 48271936
   username     TEXT    UNIQUE,                   -- LDAP login (imported accounts)
   pass_salt    TEXT,

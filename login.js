@@ -17,7 +17,7 @@ const Login = (() => {
 
   function show() {
     $("loginCard").hidden = !!me; $("account").hidden = !me; $("app").hidden = !me;
-    if (me) $("accountName").innerHTML = me.teacher ? "<b>Teacher</b>"
+    if (me) $("accountName").innerHTML = me.teacher ? (me.username ? `<b>${esc(me.username)}</b> · teacher` : "<b>Teacher</b>")
       : `<b>${esc(me.username || "Guest")}</b> · patient ID ${esc(me.patient)}`;
     if (opts.onChange) opts.onChange(me, token);
   }

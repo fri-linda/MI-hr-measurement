@@ -63,6 +63,7 @@
                     .map(x => ({ p: "own", t: x.timeMs, v: Math.round(x.bpm), own: true, n: x.n, via: x.via }));
     return monitor.concat(own).filter(x => x.t >= from).sort((a, b) => a.t - b.t);
   }
+  const colorVar = p => `var(--c-${p === "own" ? "hr" : p})`;
   const Q = p => p === "own" ? { ...P.hr, name: "My heart rate measurements" } : P[p];   // own = heart rate from Camera Pulse or the simulator
   const fmt = (x, q) => q.lo2 !== undefined ? `${x.v}/${x.v2}` : x.v.toFixed(q.dec);
   const out = x => { const q = Q(x.p); return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
@@ -88,8 +89,8 @@
       } else if (a.length) {
         const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside the range</span>` : `all ${a.length} within the range`;
       }
-      if (k === "own") sub = a.length ? `${a.length} in this time from Camera Pulse and the simulator; ${sub.replace(/<[^>]+>/g, "")}` : "none in this time: measure with Camera Pulse or use the simulator";
-      return `<button class="vital${k === "own" ? " own" : ""}${k === sel ? " on" : ""}" data-p="${k}"><span class="name">${esc(q.name)}</span>` +
+      if (k === "own" && !a.length) sub = "none yet: Camera Pulse or the simulator";
+      return `<button class="vital${k === "own" ? " own" : ""}${k === sel ? " on" : ""}" data-p="${k}" style="--c: ${colorVar(k)}"><span class="name">${esc(q.name)}</span>` +
              `<span class="val">${last ? esc(fmt(last, q)) : "–"} <small>${esc(q.unit)}</small></span><span class="sub">${sub}</span></button>`;
     }).join("");
     renderDetail(all.filter(x => x.p === sel));
@@ -128,8 +129,7 @@
     chartPts = [];
     const css = getComputedStyle(document.documentElement), v = name => css.getPropertyValue(name).trim();
     const muted = v("--muted"), line = v("--line"), surface = v("--card"), bad = v("--bad");
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const byOrder = sel === "own", c1 = byOrder ? v("--own") : v("--series"), c2 = dark ? "#00a888" : "#00b894";
+    const byOrder = sel === "own", c1 = v(`--c-${byOrder ? "hr" : sel}`), c2 = c1;   // diastolic: the same colour, dashed
     if (byOrder) a = a.slice(-30);                // the last 30 measurements, evenly spaced
     const L = 44, R = 12, T = 10, B = 24;
     const now = Date.now(), t0 = now - hours * HOUR;
@@ -175,8 +175,8 @@
     // lines
     const series = q.lo2 !== undefined ? [["v", c1], ["v2", c2]] : [["v", c1]];
     for (const [f, col] of series) {
-      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
-      a.forEach((x, i) => i ? ctx.lineTo(X(x), Y(x[f])) : ctx.moveTo(X(x), Y(x[f]))); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash(f === "v2" ? [6, 4] : []); ctx.beginPath();
+      a.forEach((x, i) => i ? ctx.lineTo(X(x), Y(x[f])) : ctx.moveTo(X(x), Y(x[f]))); ctx.stroke(); ctx.setLineDash([]);
     }
     // points: outside the range as red triangles
     for (const x of a) for (const [f, col] of series) {
@@ -192,7 +192,8 @@
     const mark = (shape, color) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">` +
       ({ c: `<circle cx="6" cy="6" r="4.5" fill="${color}"/>`, s: `<rect x="1.5" y="1.5" width="9" height="9" fill="${color}"/>`,
          t: `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>` })[shape] + `</svg>`;
-    const items = q.lo2 !== undefined ? [[mark("c", c1), "systolic"], [mark("c", c2), "diastolic"], ["╌", "limits 140 and 90"]]
+    const dash = `<svg width="18" height="10" aria-hidden="true"><path d="M0 5 H6 M10 5 H18" stroke="${c1}" stroke-width="2"/></svg>`;
+    const items = q.lo2 !== undefined ? [[mark("c", c1), "systolic"], [dash, "diastolic"], ["╌", "limits 140 and 90"]]
                                      : [[mark("c", c1), byOrder ? "your measurements, the last 30 in this time" : "home monitor"]];
     if (q.lo !== undefined && q.lo2 === undefined) items.push([`<i style="display:inline-block;width:14px;height:10px;background:var(--line)"></i>`, `usual range ${q.lo} to ${q.hi}`]);
     if (q.lo !== undefined) items.push([mark("t", bad), "outside the range"]);

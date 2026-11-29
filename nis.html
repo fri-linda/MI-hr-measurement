@@ -5,26 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hospital system (NIS)</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=8">
 <style>
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; align-items: start; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; align-items: start; }
+  /* the narrow column: long lines of messages wrap and long messages scroll */
+  aside pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; font-size: .7rem; }
+  #checks td { font-size: .82rem; }
+  #checks td:nth-child(2) { width: 42%; }
+  #checks td:nth-child(3) { overflow-wrap: anywhere; }
   @media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
   .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
   .head h2 { margin: 0; }
   .head .seg { margin: 0; }
   .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
   @media (max-width: 600px) { .vitals { grid-template-columns: 1fr 1fr; } }
-  .vital { text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid transparent; }
-  .vital:hover:not(.on) { border-color: var(--line); }
-  .vital.on { background: var(--accent-soft); border-color: var(--accent); }
+  /* each vital sign has its colour (--c): a bar on the left, a tint when chosen, the line in the chart */
+  .vital { text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--bg);
+           border: 1px solid transparent; border-left: 5px solid var(--c); }
+  .vital:hover:not(.on) { border-color: var(--line); border-left-color: var(--c); }
+  .vital.on { background: color-mix(in srgb, var(--c) 14%, var(--card)); border-color: var(--c); }
   /* own measurements and the simulator share one colour */
-  .vital.own { grid-column: 1 / -1; border-left: 4px solid var(--own); }
-  .vital.own.on { background: var(--own-soft); border-color: var(--own); }
-  .vital.own .val { color: var(--own); }
-  #simCard { border-top: 4px solid var(--own); }
-  #simCard h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--own); margin-right: 8px; }
-  .sim button:hover:not(:disabled) { border-color: var(--own); }
-  .ownsrc { color: var(--own); font-weight: 600; }
+  /* the simulator sends heart rates: the colour of heart rate */
+  #simCard { border-top: 5px solid var(--c-hr); }
+  #simCard h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c-hr); margin-right: 8px; }
+  .sim button { border-left: 4px solid var(--c-hr); }
+  .sim button:hover:not(:disabled) { border-color: var(--c-hr); }
+  .ownsrc { font-weight: 600; }
   .vital .name { display: block; font-size: .78rem; color: var(--muted); }
   .vital .val { display: block; font-size: 1.25rem; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
   .vital .val small { font-size: .78rem; font-weight: 500; color: var(--muted); }
@@ -135,8 +141,8 @@
     For teaching purposes only (Medical Informatics, FRI UNIZA).</footer>
 </main>
 
-<script src="messages.js"></script>
-<script src="login.js"></script>
-<script src="nis.js"></script>
+<script src="messages.js?v=8"></script>
+<script src="login.js?v=8"></script>
+<script src="nis.js?v=8"></script>
 </body>
 </html>

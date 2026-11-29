@@ -6,7 +6,7 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
   The video is evaluated in the browser and never uploaded.
   https://fri-linda.github.io/MI-hr-measurement/
 - **Hospital system, NIS** (`nis.html`): the patient record with vital signs over the last 24 hours, 3 or
-  7 days (heart rate, blood pressure, oxygen saturation, temperature, respiratory rate, weight: chart,
+  7 days (heart rate, blood pressure, oxygen saturation, temperature, respiratory rate: chart,
   statistics, values outside the usual range, export) and a device simulator (normal, high, low heart rate
   or an invalid message) with the checks and the answer of the server.
   https://fri-linda.github.io/MI-hr-measurement/nis.html

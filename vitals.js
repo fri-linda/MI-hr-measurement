@@ -12,7 +12,7 @@ const VITALS = (() => {
   const STEP = 4 * 3600 * 1000, DAY = 24 * 3600 * 1000;
   const LOINC = "http://loinc.org", UCUM = "http://unitsofmeasure.org";
 
-  // Usual adult ranges (rest); weight has none
+  // Usual adult ranges (rest)
   const PARAMS = {
     hr:     { name: "Heart rate",         unit: "/min", ucum: "/min",   loinc: "8867-4",  lo: 50, hi: 100, dec: 0 },
     bp:     { name: "Blood pressure",     unit: "mmHg", ucum: "mm[Hg]", loinc: "85354-9", lo: 90, hi: 139, lo2: 60, hi2: 89, dec: 0,
@@ -20,7 +20,6 @@ const VITALS = (() => {
     spo2:   { name: "Oxygen saturation",  unit: "%",    ucum: "%",      loinc: "59408-5", lo: 95, hi: 100, dec: 0 },
     temp:   { name: "Body temperature",   unit: "°C",   ucum: "Cel",    loinc: "8310-5",  lo: 36.0, hi: 37.5, dec: 1 },
     rr:     { name: "Respiratory rate",   unit: "/min", ucum: "/min",   loinc: "9279-1",  lo: 12, hi: 20, dec: 0 },
-    weight: { name: "Body weight",        unit: "kg",   ucum: "kg",     loinc: "29463-7", dec: 1 },
   };
 
   // A number from 0 to 1, always the same for the same inputs
@@ -38,7 +37,7 @@ const VITALS = (() => {
   function history(patient, from, to) {
     const b = k => rnd(patient, "base", k);
     const hr0 = 58 + 16 * b("hr"), sys0 = 112 + 20 * b("sys"), dia0 = 70 + 12 * b("dia");
-    const spo0 = 96.6 + 2 * b("spo2"), temp0 = 36.4 + 0.4 * b("temp"), rr0 = 13 + 4 * b("rr"), w0 = 55 + 35 * b("w");
+    const spo0 = 96.6 + 2 * b("spo2"), temp0 = 36.4 + 0.4 * b("temp"), rr0 = 13 + 4 * b("rr");
     const out = [];
     for (let t = Math.ceil(from / STEP) * STEP; t <= to; t += STEP) {
       const day = Math.floor(t / DAY), hour = (new Date(t).getUTCHours() + 1) % 24;   // Central European time
@@ -53,7 +52,6 @@ const VITALS = (() => {
       out.push({ p: "spo2", t, v: Math.min(100, round(spo0 - 2.5 * fever + 0.8 * n("spo2"), 0)) });
       out.push({ p: "temp", t, v: round(temp0 - 0.2 * night + 1.7 * fever + 0.15 * n("temp"), 1) });
       out.push({ p: "rr", t, v: round(rr0 - night + 5 * fever + 4 * active + 1.5 * n("rr"), 0) });
-      if (hour === 5) out.push({ p: "weight", t, v: round(w0 + 0.6 * Math.sin(day / 2.3) + 0.25 * n("w"), 1) });
     }
     return out;
   }

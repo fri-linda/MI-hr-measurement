@@ -23,22 +23,40 @@ function readBase() {
   });
 }
 
-// One pulse: a fast rise to the systolic peak and a smaller wave after the dicrotic notch (phase 0 to 1)
-const pulse = ph => Math.exp(-((ph - 0.16) ** 2) / (2 * 0.055 ** 2)) + 0.38 * Math.exp(-((ph - 0.47) ** 2) / (2 * 0.09 ** 2));
+// One pulse: a fast rise to the systolic peak and a smaller wave after the dicrotic notch (phase 0 to 1).
+// Each beat has its own height and shape, as in a real recording.
+const pulse = (ph, s) => Math.exp(-((ph - s.peak) ** 2) / (2 * 0.055 ** 2)) + s.notch * Math.exp(-((ph - s.second) ** 2) / (2 * 0.09 ** 2));
 
-function beats(bpm, seed, irregular) {
-  const r = rng(seed), out = []; let t = r() * 0.5;
+const gauss = r => Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(2 * Math.PI * r());
+
+// Breathing at an irregular rate (13 to 18 breaths a minute): its phase at every time
+function breathing(r) {
+  const ph = [0]; let rate = 0.22 + 0.06 * r();
+  for (let f = 1; f < (DUR + 3) * FPS; f++) {
+    rate = Math.min(0.3, Math.max(0.21, rate + 0.002 * gauss(r)));
+    ph.push(ph[f - 1] + 2 * Math.PI * rate / FPS);
+  }
+  return t => Math.sin(ph[Math.min(ph.length - 1, Math.round(t * FPS))]);
+}
+
+function beats(bpm, r, breath) {
+  const out = []; let t = r() * 0.5;
   while (t < DUR + 2) {
-    out.push(t);
-    let rr = 60 / bpm * (1 + 0.035 * Math.sin(2 * Math.PI * 0.25 * t) + 0.025 * (r() - 0.5) * 2);   // breathing and HRV
-    if (irregular && r() < 0.12) rr *= 0.7 + 0.6 * r();
-    t += rr;
+    out.push({ t, amp: 0.82 + 0.36 * r(), notch: 0.25 + 0.25 * r(), peak: 0.14 + 0.05 * r(), second: 0.44 + 0.07 * r() });
+    // heart rate variability: faster when breathing in, plus a random part
+    t += 60 / bpm * (1 - 0.035 * breath(t) + 0.022 * gauss(r));
   }
   return out;
 }
 
+// Slow wandering of the brightness (the finger presses a little more or less): a few slow waves
+function wander(r) {
+  const w = Array.from({ length: 4 }, () => ({ f: 0.02 + 0.1 * r(), p: 2 * Math.PI * r(), a: 0.002 + 0.003 * r() }));
+  return t => w.reduce((s, x) => s + x.a * Math.sin(2 * Math.PI * x.f * t + x.p), 0);
+}
+
 async function make(base, v) {
-  const b = beats(v.bpm, v.seed, v.irregular), r = rng(v.seed + 99);
+  const r = rng(v.seed), breath = breathing(r), b = beats(v.bpm, r, breath), drift = wander(r);
   const noise = Array.from({ length: 6 }, () => Float32Array.from({ length: N }, () => (r() - 0.5) * 3.2));
   const file = path.join(outDir, v.file);
   const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "-",
@@ -48,11 +66,13 @@ async function make(base, v) {
   let k = 0;
   for (let f = 0; f < DUR * FPS; f++) {
     const t = f / FPS;
-    while (k + 1 < b.length && b[k + 1] <= t) k++;
-    const ph = (t - b[k]) / (b[k + 1] - b[k]);
-    let m = 1 - v.amp * pulse(ph) - 0.004 * Math.sin(2 * Math.PI * 0.25 * t);        // blood darkens the image; breathing
+    while (k + 1 < b.length && b[k + 1].t <= t) k++;
+    const beat = b[k], ph = (t - beat.t) / (b[k + 1].t - beat.t);
+    const amp = v.amp * beat.amp * (1 + 0.12 * breath(t));                       // breathing also changes the height
+    let m = 1 - amp * pulse(ph, beat) - 0.003 * breath(t) + drift(t)              // blood darkens the image
+            + 0.0012 * gauss(r);                                                  // noise of the whole image
     for (const [a, e] of v.moves || []) if (t >= a && t < e) m *= 0.9 + 0.05 * Math.sin(2 * Math.PI * 3 * t);   // the finger moves
-    const nz = noise[f % noise.length], shift = (f * 7919) % N;
+  const nz = noise[f % noise.length], shift = (f * 7919) % N;
     for (let i = 0; i < N; i++) {
       const x = base[i] * m + nz[(i + shift) % N];
       frame[i] = x < 0 ? 0 : x > 255 ? 255 : x;

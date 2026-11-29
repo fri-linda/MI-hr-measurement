@@ -80,14 +80,16 @@ For the local test server put `TEACHER_KEY=...` into `server/.dev.vars` (not com
 
 For students who do not record their own finger, `samples/` has four videos (25 s, 360 × 640, 30 frames/s),
 offered on the Camera Pulse page. They show a real fingertip (frames of a real recording averaged over
-2 s, which cancels its own pulse) whose brightness follows a synthetic pulse wave with heart rate
-variability, breathing and sensor noise, so the heart rate is known:
+2 s, which cancels its own pulse) whose brightness follows a synthetic pulse wave, so the heart rate is known:
 
 | File | Heart rate | Camera Pulse result |
 |---|---|---|
 | `sample-rest.mp4` | 62 /min | 62 /min, 96 % of beats accepted |
 | `sample-exercise.mp4` | 104 /min | 104 /min, 98 % |
 | `sample-slow.mp4` | 48 /min | 48 /min, 95 % |
-| `sample-movement.mp4` | 75 /min, the finger moves twice | 75 /min, 88 %, higher SDNN from the movement |
+| `sample-movement.mp4` | 75 /min, the finger moves twice | 73 /min, 78 %, higher SDNN from the movement |
+
+Every beat has its own height and shape, breathing is irregular (13 to 18 a minute) and changes both
+the heart rate and the height of the beats, the brightness wanders slowly and the whole image is noisy.
 
 `node tools/make-sample-videos.js <a recording>.mp4 samples` makes them again (needs ffmpeg).

@@ -75,3 +75,19 @@ npx wrangler dev                                           # local test server o
 For the local test server put `TEACHER_KEY=...` into `server/.dev.vars` (not committed).
 
 `?server=http://localhost:8787` in the address of either page switches it to the local test server.
+
+## Sample videos
+
+For students who do not record their own finger, `samples/` has four videos (25 s, 360 × 640, 30 frames/s),
+offered on the Camera Pulse page. They show a real fingertip (frames of a real recording averaged over
+2 s, which cancels its own pulse) whose brightness follows a synthetic pulse wave with heart rate
+variability, breathing and sensor noise, so the heart rate is known:
+
+| File | Heart rate | Camera Pulse result |
+|---|---|---|
+| `sample-rest.mp4` | 62 /min | 62 /min, 96 % of beats accepted |
+| `sample-exercise.mp4` | 104 /min | 104 /min, 98 % |
+| `sample-slow.mp4` | 48 /min | 48 /min, 95 % |
+| `sample-movement.mp4` | 75 /min, the finger moves twice | 75 /min, 88 %, higher SDNN from the movement |
+
+`node tools/make-sample-videos.js <a recording>.mp4 samples` makes them again (needs ffmpeg).

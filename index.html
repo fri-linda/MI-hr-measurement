@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Camera Pulse – heart rate from a video</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 <style>
   ol { margin: 0; padding-left: 20px; font-size: .92rem; }
   ol li { margin: 5px 0; }
@@ -23,6 +23,11 @@
   .how { font-size: .9rem; line-height: 1.5; }
   .how h3 { font-size: .92rem; margin: 14px 0 4px; }
   .how p { margin: 0 0 6px; }
+  .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .samples a { display: block; text-align: center; padding: 10px; border: 1px solid var(--line); border-radius: 10px;
+               background: var(--card); color: var(--text); text-decoration: none; font-size: .88rem; }
+  .samples a::before { content: "↓ "; color: var(--accent); }
+  .samples a:hover { border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -53,6 +58,16 @@
         pushes the blood out and the pulse disappears.</li>
       <li>Rest your hand and the phone on a table, keep still and record <b>20 to 30 seconds</b>.</li>
     </ol>
+    <details class="more"><summary>No video of your own? Use a sample</summary>
+      <p class="note" style="margin:0 0 8px">Download one of these videos of a fingertip and choose it in step 2.
+        Each has a different heart rate; find out which.</p>
+      <div class="samples">
+        <a href="samples/sample-rest.mp4" download>At rest</a>
+        <a href="samples/sample-exercise.mp4" download>After exercise</a>
+        <a href="samples/sample-slow.mp4" download>A slow heart</a>
+        <a href="samples/sample-movement.mp4" download>The finger moved</a>
+      </div>
+    </details>
   </div>
 
   <div class="card">
@@ -159,8 +174,8 @@
     For teaching purposes only (Medical Informatics, FRI UNIZA). Not a medical device.</footer>
 </main>
 
-<script src="messages.js?v=10"></script>
-<script src="login.js?v=10"></script>
+<script src="messages.js?v=11"></script>
+<script src="login.js?v=11"></script>
 
 <script>
 "use strict";

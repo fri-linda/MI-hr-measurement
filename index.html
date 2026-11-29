@@ -149,11 +149,18 @@
       <button data-f="hl7">as HL7 v2</button>
     </div>
     <h3 class="sendh">Over the network, to the hospital server</h3>
-    <div id="loginBox">
-      <label>Access code from your slip
-        <input class="pid" id="accessKey" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="width:14em"></label>
+    <form id="loginBox" onsubmit="return false">
+      <div class="row">
+        <label>Username (LDAP)
+          <input class="pid" id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>Password (UPN number)
+          <input class="pid" id="loginPass" type="password" autocomplete="current-password"></label>
+      </div>
+      <details style="margin-top:6px"><summary class="note">I have an access code from a slip instead</summary>
+        <input class="pid" id="accessKey" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="width:14em; margin-top:6px">
+      </details>
       <div class="sendrow"><button id="loginBtn">Log in</button></div>
-    </div>
+    </form>
     <div id="loggedBox" hidden>
       <p class="note" style="margin:0">Logged in as <b id="loggedAs"></b>. <a href="#" id="logoutLink">Log out</a></p>
       <div class="sendrow">
@@ -763,8 +770,9 @@ if (typeof document !== "undefined") (() => {
     $("loginBox").hidden = !!account; $("loggedBox").hidden = !account;
     $("acctTop").hidden = !account;
     if (account) {
-      text("loggedAs", `${account.patient} (group ${account.group})`);
-      text("acctTop", `Logged in to the hospital system as ${account.patient}.`);
+      const who = account.username ? `${account.username}, patient ${account.patient}` : account.patient;
+      text("loggedAs", `${who} (group ${account.group})`);
+      text("acctTop", `Logged in to the hospital system as ${who}.`);
       $("patientId").value = account.patient;
     }
     $("patientId").disabled = !!account;
@@ -789,9 +797,23 @@ if (typeof document !== "undefined") (() => {
     }
     showAccount();
   }
-  $("loginBtn").onclick = () => login($("accessKey").value.trim());
+  $("loginBtn").onclick = async () => {
+    const code = $("accessKey").value.trim();
+    if (code) return login(code);
+    // username and password -> a token, which is then sent as the bearer token like an access code
+    try {
+      const r = await MI.api("/login", { method: "POST", body: { username: $("loginUser").value.trim(), password: $("loginPass").value } });
+      $("loginPass").value = "";
+      if (r.ok) return login(r.data.token);
+      $("serverRes").hidden = false; $("serverVerdict").className = "verdict bad"; $("serverVerdict").textContent = r.error;
+      $("serverAnswer").textContent = ""; $("recordLinkP").hidden = true;
+    } catch (e) {
+      $("serverRes").hidden = false; $("serverVerdict").className = "verdict bad"; $("serverVerdict").textContent = "The server cannot be reached: " + e.message;
+    }
+  };
   $("logoutLink").onclick = e => {
     e.preventDefault();
+    if (accessKey) MI.api("/logout", { method: "POST", key: accessKey }).catch(() => {});
     account = null; accessKey = ""; localStorage.removeItem("cp-key");
     $("patientId").value = localStorage.getItem("cp-patient") || "";
     $("serverRes").hidden = true; showAccount();

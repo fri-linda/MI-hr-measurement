@@ -1,7 +1,9 @@
 /* Hospital server for the exercise (Cloudflare Worker + D1 database).
  *
- * Every request carries "Authorization: Bearer <access code>". The teacher generates the accounts
- * (a pseudonym and an access code for each student); the server keeps only a hash of the code.
+ * Accounts are imported from the list of students (username = LDAP login, password = UPN number) or
+ * generated with an access code for a printed slip. POST /login returns a token; every other request
+ * carries "Authorization: Bearer <token or access code>". Only salted hashes are stored. In messages
+ * and records a student appears under a generated pseudonym (e.g. sova-37), not the login.
  * A student sees only their own measurements and those of classmates who shared theirs.
  *
  * Student (access code):
@@ -15,7 +17,8 @@
  *   POST   /consent  {"patient": "liska-12"}                 -> liska-12 may see my measurements
  *   DELETE /consent/P                                         -> take it back
  * Teacher (TEACHER_KEY, a Cloudflare secret):
- *   POST   /admin/accounts {"group": "UT-0900", "count": 25} -> new accounts with their access codes
+ *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group"}]}  (at most 25 at once)
+ *   POST   /admin/accounts {"group": "UT-0900", "count": 25} -> new slip accounts with their access codes
  *   GET    /admin/accounts[?group=G]
  *   POST   /admin/accounts/P/key                             -> a new access code (the old one stops working)
  *   DELETE /admin/accounts/P   or   /admin/accounts?group=G
@@ -72,15 +75,76 @@ function sameKey(a, b) {             // comparison without an early exit
   return d === 0;
 }
 
-// Who sends the request: { teacher: true }, { account }, or null with the reason
+// Who sends the request: { teacher: true }, { account [, session] }, or { error }
+// The bearer token is a session token from POST /login, an access code from a slip, or the teacher key.
 async function who(request, env) {
   const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("Authorization") || "");
-  if (!m) return { error: "Log in: the request has no access code (header Authorization: Bearer <code>)." };
-  const key = m[1].trim();
+  if (!m) return { error: "Log in: the request has no token (header Authorization: Bearer <token>)." };
+  const key = m[1].trim(), now = Date.now();
   if (env.TEACHER_KEY && sameKey(key, env.TEACHER_KEY)) return { teacher: true };
-  const account = await env.DB.prepare("SELECT * FROM account WHERE key_hash = ? AND expires > ?")
-                              .bind(await sha256(MI.normKey(key)), Date.now()).first();
-  return account ? { account } : { error: "Unknown or expired access code." };
+  const h = await sha256(MI.normKey(key));
+  const s = await env.DB.prepare(`SELECT a.* FROM session s JOIN account a ON a.id = s.account
+                                  WHERE s.token_hash = ? AND s.expires > ? AND a.expires > ?`).bind(h, now, now).first();
+  if (s) return { account: s, session: h };
+  const account = await env.DB.prepare("SELECT * FROM account WHERE key_hash = ? AND expires > ?").bind(h, now).first();
+  return account ? { account } : { error: "Unknown or expired login: log in again." };
+}
+
+// ----- Username and password (imported accounts) -----
+
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+const passHash = (salt, password) => sha256(salt + ":" + String(password).trim());
+const newSalt = () => [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
+function newToken() {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return [...b].map(x => ALPHA[x & 31]).join("");      // 160 bits
+}
+
+async function login(env, body) {
+  const username = String(body.username || "").trim().toLowerCase(), now = Date.now();
+  const a = await env.DB.prepare("SELECT * FROM account WHERE username = ? AND expires > ?").bind(username, now).first();
+  if (!a || !a.pass_hash) return unauthorized("Wrong username or password.");
+  if (a.locked_until > now)
+    return problem(429, "throttled", `Too many wrong passwords. Try again in ${Math.ceil((a.locked_until - now) / 60000)} min.`);
+  if (!sameKey(await passHash(a.pass_salt, body.password || ""), a.pass_hash)) {
+    const fails = a.fails + 1;
+    await env.DB.prepare("UPDATE account SET fails = ?, locked_until = ? WHERE id = ?")
+                .bind(fails >= 10 ? 0 : fails, fails >= 10 ? now + 15 * 60000 : 0, a.id).run();
+    return unauthorized("Wrong username or password.");
+  }
+  const token = newToken(), expires = Math.min(now + SESSION_MS, a.expires);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE account SET fails = 0, locked_until = 0 WHERE id = ?").bind(a.id),
+    env.DB.prepare("INSERT INTO session (token_hash, account, expires) VALUES (?, ?, ?)").bind(await sha256(token), a.id, expires),
+  ]);
+  return respond({ token, username: a.username, patient: a.patient, group: a.grp, expires });
+}
+
+// Teacher: accounts from the list of students (create new ones, update the password and group of existing ones)
+async function importAccounts(env, body) {
+  const list = Array.isArray(body.accounts) ? body.accounts : [];
+  if (!list.length || list.length > 25) return problem(400, "invalid", "accounts: 1 to 25 students in one request.");
+  const now = Date.now(), out = [];
+  for (const s of list) {
+    const username = String(s.username || "").trim().toLowerCase(), password = String(s.password || "").trim(), group = String(s.group || "").trim();
+    if (!/^[a-z0-9._-]{1,40}$/.test(username) || !password || password.length > 64 || !MI.validGroup(group)) {
+      out.push({ username, error: "invalid username, password or group" }); continue;
+    }
+    const salt = newSalt(), hash = await passHash(salt, password);
+    const old = await env.DB.prepare("SELECT id, patient FROM account WHERE username = ?").bind(username).first();
+    if (old) {
+      await env.DB.prepare("UPDATE account SET grp = ?, pass_salt = ?, pass_hash = ?, fails = 0, locked_until = 0, expires = ? WHERE id = ?")
+                  .bind(group, salt, hash, ACCOUNTS_UNTIL, old.id).run();
+      out.push({ username, patient: old.patient, group, status: "updated" }); continue;
+    }
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const patient = newPatient();
+      const r = await env.DB.prepare(`INSERT OR IGNORE INTO account (grp, patient, username, pass_salt, pass_hash, created, expires)
+                                      VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(group, patient, username, salt, hash, now, ACCOUNTS_UNTIL).run();
+      if (r.meta.changes) { out.push({ username, patient, group, status: "created" }); break; }
+    }
+  }
+  return respond({ accounts: out });
 }
 
 // ----- Measurements -----
@@ -178,7 +242,7 @@ async function createAccounts(env, body) {
   const now = Date.now(), out = [];
   for (let i = 0; i < count; i++) {
     for (let attempt = 0; attempt < 20; attempt++) {
-      const patient = newPatient(), key = newKey();
+      const patient = newPatient(), key = newKey();   // a slip account: no username, only the access code
       const r = await env.DB.prepare("INSERT OR IGNORE INTO account (grp, patient, key_hash, created, expires) VALUES (?, ?, ?, ?, ?)")
                             .bind(group, patient, await sha256(MI.normKey(key)), now, ACCOUNTS_UNTIL).run();
       if (r.meta.changes) { out.push({ patient, key, group, expires: ACCOUNTS_UNTIL }); break; }
@@ -190,10 +254,10 @@ async function createAccounts(env, body) {
 async function listAccounts(env, url) {
   const g = url.searchParams.get("group");
   const { results } = await env.DB.prepare(
-    `SELECT a.patient, a.grp AS "group", a.created, a.expires,
+    `SELECT a.patient, a.username, a.grp AS "group", a.created, a.expires,
             (SELECT COUNT(*) FROM measurement m WHERE m.account = a.id AND m.received > ?) AS measurements,
             (SELECT MAX(received) FROM measurement m WHERE m.account = a.id) AS lastReceived
-     FROM account a ${g ? "WHERE a.grp = ?" : ""} ORDER BY a.grp, a.patient`)
+     FROM account a ${g ? "WHERE a.grp = ?" : ""} ORDER BY a.grp, a.username, a.patient`)
     .bind(...[Date.now() - KEEP_MS, g].filter(x => x !== null)).all();
   return respond({ accounts: results });
 }
@@ -202,6 +266,7 @@ async function deleteAccounts(env, where, args) {
   const ids = (await env.DB.prepare(`SELECT id FROM account WHERE ${where}`).bind(...args).all()).results.map(r => r.id);
   for (const id of ids) await env.DB.batch([
     env.DB.prepare("DELETE FROM consent WHERE owner = ? OR grantee = ?").bind(id, id),
+    env.DB.prepare("DELETE FROM session WHERE account = ?").bind(id),
     env.DB.prepare("DELETE FROM measurement WHERE account = ?").bind(id),
     env.DB.prepare("DELETE FROM account WHERE id = ?").bind(id)]);
   return ids.length;
@@ -211,7 +276,9 @@ async function deleteAccounts(env, where, args) {
 
 const HELP = [
   "Hospital server for the exercise (Medical Informatics, FRI UNIZA)", "",
-  "Every request needs the header  Authorization: Bearer <your access code>", "",
+  "POST   /login                      {\"username\": \"...\", \"password\": \"...\"} -> {\"token\": ...}",
+  "POST   /logout", "",
+  "Every other request needs the header  Authorization: Bearer <token or access code>", "",
   "POST   /fhir/Observation           send a FHIR Observation (JSON)",
   "POST   /hl7                        send an HL7 v2 ORU^R01 message",
   "GET    /me                         your account",
@@ -231,10 +298,16 @@ export default {
     if (path === "/" && method === "GET") return respond(HELP, 200, "text/plain; charset=utf-8");
 
     try {
+      const json = async () => { try { return await request.json(); } catch (e) { return {}; } };
+      if (path === "/login" && method === "POST") return await login(env, await json());
       const user = await who(request, env);
       if (user.error) return unauthorized(user.error);
-      const json = async () => { try { return await request.json(); } catch (e) { return {}; } };
       let m;
+
+      if (path === "/logout" && method === "POST") {
+        if (user.session) await env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(user.session).run();
+        return respond(null, 204);
+      }
 
       if (path === "/fhir/Observation" && method === "POST") return await receive(request, env, url, user, "fhir");
       if (path === "/hl7" && method === "POST") return await receive(request, env, url, user, "hl7");
@@ -247,7 +320,7 @@ export default {
         const a = user.account;
         const mine = await env.DB.prepare("SELECT a.patient FROM consent c JOIN account a ON a.id = c.grantee WHERE c.owner = ? ORDER BY a.patient").bind(a.id).all();
         const theirs = await env.DB.prepare("SELECT a.patient FROM consent c JOIN account a ON a.id = c.owner WHERE c.grantee = ? ORDER BY a.patient").bind(a.id).all();
-        return respond({ patient: a.patient, group: a.grp, expires: a.expires, keptDays: KEEP_MS / 86400000,
+        return respond({ username: a.username, patient: a.patient, group: a.grp, expires: a.expires, keptDays: KEEP_MS / 86400000,
                          sharedWith: mine.results.map(r => r.patient), sharedWithMe: theirs.results.map(r => r.patient) });
       }
 
@@ -292,6 +365,7 @@ export default {
       if (path.startsWith("/admin/")) {
         if (!user.teacher) return problem(403, "forbidden", "Only the teacher may manage accounts.");
         if (path === "/admin/accounts" && method === "POST") return await createAccounts(env, await json());
+        if (path === "/admin/accounts/import" && method === "POST") return await importAccounts(env, await json());
         if (path === "/admin/accounts" && method === "GET") return await listAccounts(env, url);
         if (path === "/admin/accounts" && method === "DELETE") {
           const g = url.searchParams.get("group");
@@ -316,6 +390,7 @@ export default {
   // Every hour: delete measurements older than 7 days and expired accounts
   async scheduled(event, env) {
     await env.DB.prepare("DELETE FROM measurement WHERE received < ?").bind(Date.now() - KEEP_MS).run();
+    await env.DB.prepare("DELETE FROM session WHERE expires < ?").bind(Date.now()).run();
     await deleteAccounts(env, "expires < ?", [Date.now()]);
   },
 };

@@ -55,7 +55,7 @@
   <div id="app" hidden>
     <div class="card noprint">
       <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Generate accounts</h2>
+        <h2 style="margin:0">Extra accounts with printed slips</h2>
         <button class="small" id="logoutBtn">Log out</button>
       </div>
       <div class="row" style="margin-top:10px">
@@ -63,7 +63,9 @@
         <label>Number of accounts <input id="newCount" type="number" min="1" max="60" value="25" style="width:6em"></label>
         <button class="primary" id="createBtn">Generate</button>
       </div>
-      <p class="note">Each account gets a pseudonym and an access code. The server keeps only a hash of the code,
+      <p class="note">Students from the list log in with their LDAP login and UPN number (imported with
+        <code>server/import-students.js</code>). Here you can add accounts for anyone not on the list, e.g. a guest.
+        Each gets a pseudonym and an access code. The server keeps only a hash of the code,
         so <b>print or download the slips right away</b>: later a code can only be replaced by a new one.
         Accounts end on 14. 2. 2027, measurements are deleted 7 days after they arrive.</p>
       <p class="err" id="createErr" hidden></p>
@@ -91,7 +93,7 @@
         </div>
       </div>
       <table>
-        <thead><tr><th>Patient</th><th>Group</th><th>Measurements (7 days)</th><th>Last received</th><th></th></tr></thead>
+        <thead><tr><th>Login</th><th>Patient</th><th>Group</th><th>Measurements (7 days)</th><th>Last received</th><th></th></tr></thead>
         <tbody id="accounts"></tbody>
       </table>
       <p class="note" id="accEmpty">No accounts.</p>
@@ -135,7 +137,7 @@
     const r = await MI.api("/admin/accounts" + (g ? "?group=" + encodeURIComponent(g) : ""), { key });
     const list = r.ok ? r.data.accounts : [];
     $("accEmpty").hidden = list.length > 0;
-    $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
+    $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.username || "(slip)")}</td><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
       `<td>${a.lastReceived ? esc(new Date(a.lastReceived).toLocaleString()) : "–"}</td>` +
       `<td><button class="small" data-reset="${esc(a.patient)}">New code</button> <button class="small" data-del="${esc(a.patient)}">Delete</button></td></tr>`).join("");
   }
@@ -201,7 +203,7 @@
     if (reset) {
       if (!confirm(`Give ${reset} a new access code? The old one stops working.`)) return;
       const r = await MI.api(`/admin/accounts/${encodeURIComponent(reset)}/key`, { method: "POST", key });
-      const group = $("accounts").querySelector(`[data-reset="${CSS.escape(reset)}"]`).closest("tr").cells[1].textContent;
+      const group = $("accounts").querySelector(`[data-reset="${CSS.escape(reset)}"]`).closest("tr").cells[2].textContent;
       if (r.ok) showSlips([{ ...r.data, group }], `New code for ${reset}`); else alert(r.error);
     }
     if (del) {

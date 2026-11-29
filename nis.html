@@ -86,19 +86,22 @@
       <b>Delete all data</b> below removes them. Try it: once the page is open, turn on airplane mode.
       Everything keeps working.</p>
     <div id="serverInfo" hidden>
-      <div id="loginForm">
+      <form id="loginForm" onsubmit="return false">
         <div class="row" style="margin-bottom:6px">
-          <input class="code" id="keyIn" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:15em">
+          <label>Username (LDAP) <input id="userIn" autocomplete="username" autocapitalize="none" spellcheck="false" style="width:10em"></label>
+          <label>Password (UPN number) <input id="passIn" type="password" autocomplete="current-password" style="width:10em"></label>
           <button class="primary" id="loginBtn">Log in</button>
         </div>
-        <p class="note" style="margin:0">Log in with the access code from your slip.</p>
+        <details><summary class="note">An access code from a slip, or the teacher key</summary>
+          <input class="code" id="keyIn" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:15em; margin-top:6px">
+        </details>
         <p class="err" id="loginErr" hidden></p>
-      </div>
+      </form>
       <div id="loggedIn" hidden>
         <p style="margin:0 0 6px">Logged in as <b id="whoAmI"></b> <button class="small" id="logoutBtn">Log out</button></p>
       </div>
       <p class="note" style="margin:6px 0 0">In this mode every received message is sent over the network to the course
-        server <code id="srvUrl"></code> with your access code. The server keeps only the values of accepted
+        server <code id="srvUrl"></code> under your login. The server keeps only the values of accepted
         measurements, for 7 days. Only you, the teacher and the classmates you allow below can see them.</p>
     </div>
   </div>

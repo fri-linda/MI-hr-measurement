@@ -35,7 +35,8 @@
     $("record").hidden = !on;
     $("sharing").hidden = !on || me.teacher;
     $("groupPick").hidden = !me || !me.teacher;
-    if (me) $("whoAmI").textContent = me.teacher ? "the teacher" : `${me.patient} (group ${me.group})`;
+    if (me) $("whoAmI").textContent = me.teacher ? "the teacher"
+      : `${me.username ? me.username + ", patient " : ""}${me.patient} (group ${me.group})`;
     if (me && !me.teacher) $("codePatient").value = me.patient;
   }
   async function login(k) {
@@ -52,9 +53,20 @@
       showLogin(); refresh();
     } catch (e) { $("loginErr").textContent = "The hospital server cannot be reached: " + e.message; $("loginErr").hidden = false; }
   }
-  $("loginBtn").onclick = () => login($("keyIn").value.trim());
-  $("keyIn").onkeydown = e => { if (e.key === "Enter") $("loginBtn").click(); };
+  $("loginBtn").onclick = async () => {
+    const code = $("keyIn").value.trim();
+    if (code) return login(code);
+    // username and password -> a token, which is then the bearer token of all requests
+    $("loginErr").hidden = true;
+    try {
+      const r = await MI.api("/login", { method: "POST", body: { username: $("userIn").value.trim(), password: $("passIn").value } });
+      $("passIn").value = "";
+      if (r.ok) return login(r.data.token);
+      $("loginErr").textContent = r.error; $("loginErr").hidden = false;
+    } catch (e) { $("loginErr").textContent = "The hospital server cannot be reached: " + e.message; $("loginErr").hidden = false; }
+  };
   $("logoutBtn").onclick = () => {
+    if (key) MI.api("/logout", { method: "POST", key }).catch(() => {});
     key = ""; me = null; rows = []; localStorage.removeItem("nis-key");
     $("patientSel").innerHTML = ""; showLogin(); $("result").hidden = true;
   };

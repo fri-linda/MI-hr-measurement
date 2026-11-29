@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Hospital system (NIS) – receiving measurements</title>
+<title>Hospital system (NIS)</title>
 <link rel="icon" href="data:,">
 <style>
   :root {
     --bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #667085;
     --accent: #1f6feb; --accent-soft: #ddebff; --ok: #12b76a; --warn: #f79009; --bad: #d92d20;
-    --line: #e4e7ec; --code: #f2f4f7; --radius: 14px;
+    --line: #e4e7ec; --code: #f2f4f7; --radius: 14px; --series: #257de0;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #0f1115; --card: #181b21; --text: #eef0f3; --muted: #98a2b3;
-            --accent-soft: #14284a; --line: #2a2f38; --code: #11141a; }
+            --accent-soft: #14284a; --line: #2a2f38; --code: #11141a; --series: #338ced; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -25,13 +25,10 @@
   .sub { color: var(--muted); font-size: .9rem; margin: 0 0 14px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
           padding: 14px; margin-bottom: 12px; }
-  .privacy { border-color: var(--ok); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 700px) { .cols { grid-template-columns: 1fr; } }
   input, textarea, button, select { font: inherit; border-radius: 10px; border: 1px solid var(--line);
                                     background: var(--card); color: var(--text); padding: 9px 12px; }
-  input.code { font-family: ui-monospace, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; width: 12em; }
+  input.code { font-family: ui-monospace, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; }
   textarea { width: 100%; min-height: 120px; font-family: ui-monospace, Consolas, monospace; font-size: .75rem; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   button.small { padding: 6px 10px; font-size: .82rem; }
@@ -55,13 +52,10 @@
   .stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
   .stat b { display: block; font-size: 1.2rem; } .stat span { font-size: .75rem; color: var(--muted); }
   .chartwrap { position: relative; }
-  canvas#chart { width: 100%; height: 260px; display: block; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: var(--muted); margin: 4px 0 6px; }
-  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  canvas#chart { width: 100%; height: 240px; display: block; }
+  .legend { font-size: .8rem; color: var(--muted); margin: 4px 0 6px; }
   .tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
          padding: 6px 8px; font-size: .78rem; box-shadow: 0 2px 8px rgba(0,0,0,.12); white-space: nowrap; }
-  .compare { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: .9rem; margin: 12px 0; }
-  .compare p { margin: 4px 0; }
   .x { color: var(--muted); cursor: pointer; border: 0; background: none; padding: 0 4px; }
   [hidden] { display: none !important; }
 </style>
@@ -69,161 +63,113 @@
 <body>
 <main>
   <h1>Hospital system (NIS)</h1>
-  <p class="sub">Receives heart rate measurements from <a href="index.html" id="pulseLink">Camera Pulse</a> or another device
-    as FHIR or HL7 v2 messages, checks them like a real hospital system and answers the sender.</p>
+  <p class="sub">Patient records with heart rate measurements from <a href="index.html" id="pulseLink">Camera Pulse</a>.
+    The server receives FHIR and HL7 v2 messages, checks them like a real hospital system and answers the sender.</p>
 
-  <div class="card privacy">
-    <div class="row" style="justify-content:space-between; margin-bottom:8px">
-      <h2 style="margin:0">Where is the data?</h2>
-      <div class="tabs" id="modeTabs" style="margin:0">
-        <button data-m="local">Only in this browser</button>
-        <button data-m="server">On the hospital server</button>
-      </div>
-    </div>
-    <p class="note" id="localInfo" style="margin:0">In this mode the page has no server. A measurement gets here only
-      in a link, QR code or code that you bring yourself, and browsers never send the part of a link after <b>#</b>
-      to any server. Received measurements are kept only in this browser on this device (its local storage) and
-      <b>Delete all data</b> below removes them. Try it: once the page is open, turn on airplane mode.
-      Everything keeps working.</p>
-    <div id="serverInfo" hidden>
-      <form id="loginForm" onsubmit="return false">
-        <div class="row" style="margin-bottom:6px">
-          <label>Username (LDAP) <input id="userIn" autocomplete="username" autocapitalize="none" spellcheck="false" style="width:10em"></label>
-          <label>Password (UPN number) <input id="passIn" type="password" autocomplete="current-password" style="width:10em"></label>
-          <button class="primary" id="loginBtn">Log in</button>
-        </div>
-        <details><summary class="note">An access code from a slip, or the teacher key</summary>
-          <input class="code" id="keyIn" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:15em; margin-top:6px">
-        </details>
-        <p class="err" id="loginErr" hidden></p>
-      </form>
-      <div id="loggedIn" hidden>
-        <p style="margin:0 0 6px">Logged in as <b id="whoAmI"></b> <button class="small" id="logoutBtn">Log out</button></p>
-      </div>
-      <p class="note" style="margin:6px 0 0">In this mode every received message is sent over the network to the course
-        server <code id="srvUrl"></code> under your login. The server keeps only the values of accepted
-        measurements, for 7 days. Only you, the teacher and the classmates you allow below can see them.</p>
-    </div>
-  </div>
-
-  <div class="cols">
-    <div class="card">
-      <h2>Receive with a transfer code</h2>
-      <p class="note" style="margin:0 0 8px">The code from the Camera Pulse result. The hospital system rebuilds
-        from it the same message the phone would send.</p>
-      <div class="row" style="margin-bottom:8px">
-        <input class="code" id="codeIn" placeholder="XXXX-XXXX-XXX" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="row" style="margin-bottom:8px">
-        <label>Patient ID <input id="codePatient" placeholder="nickname" style="width:10em"></label>
-        <label>as <select id="codeFmt"><option value="fhir">FHIR</option><option value="hl7">HL7 v2</option></select></label>
-      </div>
-      <button class="primary" id="codeBtn">Receive</button>
-      <p class="err" id="codeErr" hidden></p>
-    </div>
-
-    <div class="card">
-      <h2>Receive a pasted message</h2>
-      <textarea id="pasteIn" placeholder="Paste a FHIR Observation (JSON) or an HL7 v2 ORU^R01 message" spellcheck="false"></textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="primary" id="pasteBtn">Receive</button>
-      </div>
-      <h3>Example messages</h3>
-      <div class="row" id="examples">
-        <button class="small" data-ex="okF">Valid FHIR</button>
-        <button class="small" data-ex="okH">Valid HL7</button>
-        <button class="small" data-ex="A">A</button>
-        <button class="small" data-ex="B">B</button>
-        <button class="small" data-ex="C">C</button>
-        <button class="small" data-ex="D">D</button>
-        <button class="small" data-ex="E">E</button>
-        <button class="small" data-ex="F">F: the last stored one again</button>
-      </div>
-      <p class="note" style="margin:6px 0 0">An example only fills the box. Look for the mistake first, then press Receive.</p>
-    </div>
-  </div>
-
-  <div class="card" id="result" hidden>
-    <h2>Received message</h2>
-    <p class="verdict" id="verdict"></p>
-    <p class="note" id="via" style="margin:0 0 8px"></p>
-    <pre id="rawMsg"></pre>
-    <h3>Checks</h3>
-    <table><tbody id="checks"></tbody></table>
-    <h3>Answer sent back to the sender</h3>
-    <pre id="answer"></pre>
-    <div id="convBox" hidden>
-      <h3>Stored record, translated by the integration engine</h3>
-      <p class="note" style="margin:0 0 6px">The same measurement in the other standard, e.g. for an older
-        system in the hospital that only understands HL7 v2.</p>
-      <div class="tabs" id="convTabs">
-        <button data-c="fhir" class="on">FHIR</button>
-        <button data-c="hl7">HL7 v2</button>
-      </div>
-      <pre id="convMsg"></pre>
-    </div>
-  </div>
-
-  <!-- Only in this browser -->
-  <div class="card" id="localWard">
-    <div class="row" style="justify-content:space-between; margin-bottom:8px">
-      <h2 style="margin:0">Patients on the ward (this browser)</h2>
-      <button class="small" id="clearBtn">Delete all data</button>
-    </div>
-    <table>
-      <thead><tr><th>Patient</th><th>Heart rate</th><th>SDNN</th><th>Measured</th><th>Received as</th></tr></thead>
-      <tbody id="ward"></tbody>
-    </table>
-    <p class="note" id="wardEmpty" style="margin:8px 0 0">No measurements yet.</p>
-  </div>
-
-  <!-- On the hospital server, logged in -->
-  <div class="card" id="record" hidden>
-    <div class="row" style="justify-content:space-between; margin-bottom:4px">
-      <h2 style="margin:0" id="recordTitle">Patient record</h2>
+  <div class="card">
+    <form id="loginForm" onsubmit="return false">
+      <h2>Log in</h2>
       <div class="row">
-        <label id="groupPick" hidden>Group <select id="groupSel"></select></label>
-        <label>Patient <select id="patientSel"></select></label>
+        <label>Username (LDAP) <input id="userIn" autocomplete="username" autocapitalize="none" spellcheck="false" style="width:10em"></label>
+        <label>Password (UPN number) <input id="passIn" type="password" autocomplete="current-password" style="width:10em"></label>
+        <button class="primary" id="loginBtn">Log in</button>
       </div>
-    </div>
-    <p class="note" id="recordNote" style="margin:0"></p>
-    <div id="recordBody" hidden>
-      <div class="stats" id="stats"></div>
-      <div class="legend" id="legend"></div>
-      <div class="chartwrap">
-        <canvas id="chart" role="img" aria-label="Heart rate over time; the same values are in the table below"></canvas>
-        <div class="tip" id="tip" hidden></div>
-      </div>
-      <div class="compare" id="compare"></div>
-      <h3>Measurements</h3>
-      <table>
-        <thead><tr><th>Measured</th><th>Situation</th><th>Heart rate</th><th>SDNN</th><th>Received as</th><th></th></tr></thead>
-        <tbody id="mtable"></tbody>
-      </table>
-      <div class="row" style="margin-top:10px">
-        <button class="small" id="csvBtn">Download CSV</button>
-        <button class="small" id="fhirBtn">Download FHIR Bundle</button>
-        <span class="note">The right to a copy of your own data (GDPR, data portability).</span>
-      </div>
+      <details style="margin-top:6px"><summary class="note">An access code from a slip, or the teacher key</summary>
+        <input class="code" id="keyIn" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:15em; margin-top:6px">
+      </details>
+      <p class="err" id="loginErr" hidden></p>
+    </form>
+    <div id="loggedIn" class="row" style="justify-content:space-between" hidden>
+      <span>Logged in as <b id="whoAmI"></b></span>
+      <button class="small" id="logoutBtn">Log out</button>
     </div>
   </div>
 
-  <div class="card" id="sharing" hidden>
-    <h2>Share my measurements (optional)</h2>
-    <p class="note" style="margin:0 0 8px">A classmate you add here sees your measurements in their hospital system
-      until you take it back. This is your consent as a patient.</p>
-    <div class="row">
-      <input id="shareIn" placeholder="classmate's patient ID, e.g. liska-12" style="width:16em" autocomplete="off" spellcheck="false">
-      <button class="primary" id="shareBtn">Share</button>
+  <div id="app" hidden>
+    <div class="card" id="record">
+      <div class="row" style="justify-content:space-between; margin-bottom:4px">
+        <h2 style="margin:0" id="recordTitle">Patient record</h2>
+        <div class="row">
+          <label id="groupPick" hidden>Group <select id="groupSel"></select></label>
+          <label>Patient <select id="patientSel"></select></label>
+        </div>
+      </div>
+      <p class="note" id="recordNote" style="margin:0"></p>
+      <div id="recordBody" hidden>
+        <div class="stats" id="stats"></div>
+        <div class="legend">Heart rate of each measurement (/min); the shaded band is the usual resting range 60 to 100.</div>
+        <div class="chartwrap">
+          <canvas id="chart" role="img" aria-label="Heart rate of each measurement; the same values are in the table below"></canvas>
+          <div class="tip" id="tip" hidden></div>
+        </div>
+        <h3>Measurements</h3>
+        <table>
+          <thead><tr><th>Measured</th><th>Heart rate</th><th>SDNN</th><th>Received as</th><th></th></tr></thead>
+          <tbody id="mtable"></tbody>
+        </table>
+        <div class="row" style="margin-top:10px">
+          <button class="small" id="csvBtn">Download CSV</button>
+          <button class="small" id="fhirBtn">Download FHIR Bundle</button>
+        </div>
+      </div>
     </div>
-    <p class="err" id="shareErr" hidden></p>
-    <h3>They can see my measurements</h3>
-    <div id="sharedWith" class="note"></div>
-    <h3>I can see their measurements</h3>
-    <div id="sharedWithMe" class="note"></div>
+
+    <div class="card">
+      <h2>Send a message to the server</h2>
+      <p class="note" style="margin:0 0 8px">Paste a FHIR Observation (JSON) or an HL7 v2 ORU^R01 message, or take an
+        example. Examples A to E contain a mistake: find it first, then press Send.</p>
+      <textarea id="pasteIn" placeholder="FHIR Observation or HL7 v2 message" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px; justify-content:space-between">
+        <div class="row" id="examples">
+          <span class="note">Examples:</span>
+          <button class="small" data-ex="okF">FHIR</button>
+          <button class="small" data-ex="okH">HL7</button>
+          <button class="small" data-ex="A">A</button>
+          <button class="small" data-ex="B">B</button>
+          <button class="small" data-ex="C">C</button>
+          <button class="small" data-ex="D">D</button>
+          <button class="small" data-ex="E">E</button>
+          <button class="small" data-ex="F">F: the last one again</button>
+        </div>
+        <button class="primary" id="pasteBtn">Send</button>
+      </div>
+    </div>
+
+    <div class="card" id="result" hidden>
+      <h2>Answer of the server</h2>
+      <p class="verdict" id="verdict"></p>
+      <h3>Checks</h3>
+      <table><tbody id="checks"></tbody></table>
+      <h3>Request and answer</h3>
+      <pre id="answer"></pre>
+      <div id="convBox" hidden>
+        <h3>The stored measurement in both standards</h3>
+        <div class="tabs" id="convTabs">
+          <button data-c="fhir" class="on">FHIR</button>
+          <button data-c="hl7">HL7 v2</button>
+        </div>
+        <pre id="convMsg"></pre>
+      </div>
+    </div>
+
+    <div class="card" id="sharing" hidden>
+      <h2>Share my measurements (optional)</h2>
+      <p class="note" style="margin:0 0 8px">A classmate you add here by their patient ID sees your measurements
+        until you take it back. This is your consent as a patient.</p>
+      <div class="row">
+        <input id="shareIn" placeholder="classmate's patient ID" style="width:14em" autocomplete="off" spellcheck="false" inputmode="numeric">
+        <button class="primary" id="shareBtn">Share</button>
+      </div>
+      <p class="err" id="shareErr" hidden></p>
+      <h3>They can see my measurements</h3>
+      <div id="sharedWith" class="note"></div>
+      <h3>I can see their measurements</h3>
+      <div id="sharedWithMe" class="note"></div>
+    </div>
   </div>
 
-  <p class="note">For teaching purposes only (Medical Informatics, FRI UNIZA).</p>
+  <p class="note">Measurements are kept on the course server for 7 days. Only you, the teacher and the classmates
+    you allow can see them. For teaching purposes only (Medical Informatics, FRI UNIZA).</p>
 </main>
 
 <script src="messages.js"></script>

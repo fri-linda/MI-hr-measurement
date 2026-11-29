@@ -41,9 +41,6 @@
   button { font: inherit; border-radius: 10px; border: 1px solid var(--line);
            background: var(--card); color: var(--text); padding: 10px 14px; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; width: 100%; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-  .tabs button { padding: 7px 11px; font-size: .85rem; }
-  .tabs button.on { background: var(--accent-soft); border-color: var(--accent); }
   pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 10px;
         font-size: .72rem; line-height: 1.45; overflow-x: auto; white-space: pre; margin: 0 0 8px; }
   .note { font-size: .8rem; color: var(--muted); }
@@ -52,16 +49,14 @@
   .fmtpick { display: flex; gap: 6px; margin: 8px 0; }
   .fmtpick button { padding: 7px 11px; font-size: .85rem; }
   .fmtpick button.on { background: var(--accent-soft); border-color: var(--accent); }
-  .tcode { font-family: ui-monospace, Consolas, monospace; font-size: 1.7rem; font-weight: 700; letter-spacing: .06em;
-           text-align: center; padding: 10px; border: 2px dashed var(--line); border-radius: 12px; margin: 6px 0; }
   .sendrow { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
   .sendrow button { flex: 1 1 auto; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  label { font-size: .85rem; color: var(--muted); }
   input.pid { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
               color: var(--text); padding: 8px 10px; width: 11em; }
-  .sendh { font-size: .92rem; margin: 16px 0 6px; }
   .verdict { font-weight: 700; margin: 10px 0 6px; }
   .verdict.ok { color: var(--ok); } .verdict.bad { color: var(--accent); } .verdict.dup { color: var(--warn); }
-  #qr { display: block; margin: 10px auto 4px; image-rendering: pixelated; background: #fff; border-radius: 8px; }
   .how { font-size: .9rem; line-height: 1.5; }
   .how h3 { font-size: .92rem; margin: 14px 0 4px; }
   .how p { margin: 0 0 6px; }
@@ -74,7 +69,24 @@
   <h1>Camera Pulse</h1>
   <p class="sub">Heart rate from a short video of your fingertip (photoplethysmography, PPG).
     The video is evaluated in this browser and is not uploaded anywhere.</p>
-  <p class="note" id="acctTop" hidden style="margin:-6px 0 12px"></p>
+
+  <div class="card">
+    <form id="loginBox" onsubmit="return false">
+      <h2>Log in to the hospital system</h2>
+      <div class="row">
+        <label>Username (LDAP)
+          <input class="pid" id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>Password (UPN number)
+          <input class="pid" id="loginPass" type="password" autocomplete="current-password"></label>
+      </div>
+      <details style="margin-top:6px"><summary class="note">I have an access code from a slip instead</summary>
+        <input class="pid" id="accessKey" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="width:14em; margin-top:6px">
+      </details>
+      <div class="sendrow"><button class="primary" id="loginBtn">Log in</button></div>
+      <p class="err" id="loginErr" hidden></p>
+    </form>
+    <p id="loggedBox" hidden style="margin:0">Logged in as <b id="loggedAs"></b>. <a href="#" id="logoutLink">Log out</a></p>
+  </div>
 
   <div class="card">
     <h2>1. Record a video</h2>
@@ -119,77 +131,23 @@
       beat (RR in ms), BPM and whether the beat was accepted.</p>
   </div>
 
-  <div class="card" id="messages" hidden>
-    <h2>The same measurement as a message</h2>
-    <p class="note" style="margin:0 0 10px">How a device or system would send this result to another system.
-      Values come from your recording; the patient is a placeholder.</p>
-    <div class="tabs">
-      <button data-fmt="ble" class="on">Bluetooth</button>
-      <button data-fmt="fhir">FHIR</button>
-      <button data-fmt="hl7">HL7 v2</button>
-    </div>
-    <pre id="msgText"></pre>
-    <p class="note" id="msgNote" style="margin:0 0 8px"></p>
-    <button id="copyBtn">Copy</button>
-  </div>
-
   <div class="card" id="send" hidden>
-    <h2>Send to the hospital system</h2>
-    <label>Patient ID (a nickname, not your real name)
-      <input class="pid" id="patientId" maxlength="20" autocomplete="off" spellcheck="false"></label>
-    <div class="plotlabel" style="margin-top:10px">Situation</div>
-    <div class="fmtpick" id="situation">
-      <button data-s="rest">at rest</button>
-      <button data-s="exercise">after 20 squats</button>
-      <button data-s="recovery">2 min later</button>
-      <button data-s="" class="on">not stated</button>
-    </div>
+    <h2>3. Send it to the hospital system</h2>
     <div class="fmtpick" id="sendFmt">
       <button data-f="fhir" class="on">as FHIR</button>
       <button data-f="hl7">as HL7 v2</button>
     </div>
-    <h3 class="sendh">Over the network, to the hospital server</h3>
-    <form id="loginBox" onsubmit="return false">
-      <div class="row">
-        <label>Username (LDAP)
-          <input class="pid" id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-        <label>Password (UPN number)
-          <input class="pid" id="loginPass" type="password" autocomplete="current-password"></label>
-      </div>
-      <details style="margin-top:6px"><summary class="note">I have an access code from a slip instead</summary>
-        <input class="pid" id="accessKey" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="width:14em; margin-top:6px">
-      </details>
-      <div class="sendrow"><button id="loginBtn">Log in</button></div>
-    </form>
-    <div id="loggedBox" hidden>
-      <p class="note" style="margin:0">Logged in as <b id="loggedAs"></b>. <a href="#" id="logoutLink">Log out</a></p>
-      <div class="sendrow">
-        <button class="primary" id="serverBtn">Send to the hospital server</button>
-      </div>
-    </div>
+    <pre id="msgText"></pre>
+    <p class="note" id="msgNote" style="margin:0 0 8px"></p>
+    <div class="sendrow"><button class="primary" id="serverBtn">Send to the hospital system</button></div>
+    <p class="note" id="sendHint" style="margin:4px 0 0"></p>
     <div id="serverRes" hidden>
       <p class="verdict" id="serverVerdict"></p>
       <pre id="serverAnswer"></pre>
-      <p class="note" style="margin:0" id="recordLinkP" hidden><a id="recordLink" href="nis.html" target="_blank">Open my record in the hospital system</a></p>
     </div>
-    <p class="note" style="margin:6px 0 0">This really uploads the message (the values, not the video) to the
-      course server. Only you, the teacher and classmates you allow can see it, and it is deleted after 7 days.</p>
-
-    <h3 class="sendh">Without a server</h3>
-    <div class="plotlabel">Transfer code: on a computer open the hospital system and type it there,
-      together with the patient ID</div>
-    <div class="tcode" id="tcode"></div>
-    <div class="sendrow">
-      <button id="openNis">Open the hospital system here</button>
-      <button id="shareBtn">Share link</button>
-      <button id="qrBtn">Show QR code</button>
-    </div>
-    <canvas id="qr" hidden></canvas>
-    <p class="note" id="qrNote" hidden style="text-align:center; margin:0">Scan with the camera app of another phone:
-      the hospital system opens there with this measurement.</p>
-    <p class="note" style="margin:8px 0 0">Hospital system: <a id="nisLink" href="nis.html">nis.html</a> on this site.
-      Here nothing is uploaded: the link carries the message after <b>#</b>, which browsers never send to a server,
-      and the code is typed by hand.</p>
+    <p class="note" style="margin:6px 0 0">Only the message (the values, not the video) goes to the course server.
+      Only you, the teacher and classmates you allow can see it, and it is deleted after 7 days.
+      Your record: <a id="nisLink" href="nis.html" target="_blank">hospital system</a>.</p>
   </div>
 
   <details class="card" id="how">
@@ -248,7 +206,7 @@
 </main>
 
 <script src="messages.js"></script>
-<script src="vendor/qrcode.js"></script>
+
 <script>
 "use strict";
 
@@ -511,7 +469,7 @@ if (typeof document !== "undefined") (() => {
   async function evaluateVideo(file) {
     state = "evaluating"; evalCancel = false;
     showError(""); text("analyzeBtn", "Cancel");
-    $("results").hidden = $("messages").hidden = $("send").hidden = true;
+    $("results").hidden = $("send").hidden = true;
     recordedAt = new Date(file.lastModified || Date.now());
     setStatus("Looking for the finger in the video…", "warn");
     let out;
@@ -582,7 +540,7 @@ if (typeof document !== "undefined") (() => {
     text("quality", q);
     resizePlots();
     drawAll(); drawRate(); drawRaw();
-    if (s) { $("messages").hidden = false; $("send").hidden = false; showMessage(currentFmt); updateSend(); }
+    if (s) { $("send").hidden = false; showMessage(); }
   }
 
   function setupCanvas(c) {
@@ -655,203 +613,96 @@ if (typeof document !== "undefined") (() => {
     ctx.stroke();
   }
 
-  // ----- The result as messages in different standards -----
+  // ----- Sending the result to the hospital system -----
 
   const pad2 = x => String(x).padStart(2, "0");
 
   // The measurement in the form shared with the hospital system (messages.js)
   function measurement() {
     const dur = Math.min(31, Math.round(result.dur));
-    const m = { patient: patientId(), bpm: Math.round(result.s.meanBpm), sdnn: Math.round(result.s.sdnn),
-                start: recordedAt.getTime() - dur * 1000, dur, tz: -recordedAt.getTimezoneOffset(), situation };
-    m.start = Math.floor(m.start / 60000) * 60000;      // the transfer code keeps whole minutes
-    m.code = MI.encodeCode(m);
-    m.id = MI.idFromCode(m.code);
+    const m = { patient: account ? account.patient : "?", bpm: Math.round(result.s.meanBpm), sdnn: Math.round(result.s.sdnn),
+                start: recordedAt.getTime() - dur * 1000, dur, tz: -recordedAt.getTimezoneOffset() };
+    m.start = Math.floor(m.start / 60000) * 60000;
+    m.id = MI.messageId(m);           // the same measurement always gets the same identifier
     return m;
   }
-  function patientId() {
-    const v = $("patientId").value.trim();
-    return v || "patient";
-  }
-  const hex = n => n.toString(16).toUpperCase().padStart(2, "0");
 
-  function bleMessage() {
-    // Bluetooth Heart Rate Measurement characteristic (0x2A37), as a chest strap or watch sends it
-    const bpm = Math.round(result.s.meanBpm);
-    const rr = result.valid.slice(-4).map(x => Math.round(x.rr * 1024 / 1000));   // unit 1/1024 s
-    const flags = 0x16;           // bit 1-2: sensor contact supported and detected, bit 4: RR present
-    const bytes = [flags, bpm];
-    rr.forEach(v => bytes.push(v & 0xff, v >> 8));
-    const lines = [
-      "Bluetooth LE, Heart Rate Service, characteristic 0x2A37",
-      "Notification (" + bytes.length + " bytes):",
-      "",
-      "  " + bytes.map(hex).join(" "),
-      "",
-      `  ${hex(flags)}       flags: HR as 1 byte, sensor contact detected, RR intervals present`,
-      `  ${hex(bpm)}       heart rate = ${bpm} /min`,
-    ];
-    rr.forEach(v => lines.push(`  ${hex(v & 0xff)} ${hex(v >> 8)}    RR = 0x${hex(v >> 8)}${hex(v & 0xff)} = ${v}/1024 s = ${Math.round(v * 1000 / 1024)} ms`));
-    return { text: lines.join("\n"),
-             note: "The device sends raw numbers without units or codes. The receiving app must know the " +
-                   "GATT specification to decode them (byte order little endian, RR in 1/1024 s)." };
-  }
-
-  function fhirMessage() {
-    return { text: MI.buildFHIR(measurement(), true),
-             note: "FHIR R4 resource Observation in JSON. The value has a unit from UCUM and a LOINC code, so " +
-                   "any FHIR server understands it. Send it with POST to [server]/Observation." };
-  }
-
-  function hl7Message() {
-    const m = measurement();
-    return { text: MI.buildHL7(m).replace(/\r/g, "\n"),
-             note: "HL7 v2.5.1 message ORU^R01 (observation result). Segments are separated by carriage " +
-                   "returns, fields by |, components by ^. The receiver answers with an ACK message " +
-                   `(MSA|AA|${m.id} = accepted).` };
-  }
-
-  let currentFmt = "ble", currentText = "";
-  function showMessage(fmt) {
-    currentFmt = fmt;
-    document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.fmt === fmt));
-    const m = { ble: bleMessage, fhir: fhirMessage, hl7: hl7Message }[fmt]();
-    currentText = m.text;
-    $("msgText").textContent = m.text;
-    text("msgNote", m.note);
-  }
-
-  // ----- Sending to the hospital system -----
-  let sendFmt = "fhir", link = "";
-  async function updateSend() {
+  let sendFmt = "fhir";
+  function showMessage() {
     if (!result || !result.s) return;
     const m = measurement();
-    text("tcode", m.code);
-    link = await MI.encodeLink(sendFmt === "fhir" ? MI.buildFHIR(m) : MI.buildHL7(m), location.href);
-    if (!$("qr").hidden) drawQR();
-    if (currentFmt !== "ble") showMessage(currentFmt);
+    $("msgText").textContent = sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m).replace(/\r/g, "\n");
+    text("msgNote", sendFmt === "fhir"
+      ? "FHIR R4 resource Observation in JSON, sent with POST to [server]/fhir/Observation. The value has a UCUM unit and a LOINC code."
+      : "HL7 v2.5.1 message ORU^R01, sent with POST to [server]/hl7. Segments are separated by carriage returns, fields by |, components by ^.");
   }
-  function drawQR() {
-    const q = qrcode(0, "L");
-    q.addData(link, "Byte"); q.make();
-    const n = q.getModuleCount(), quiet = 4, size = Math.min(300, $("send").clientWidth - 30);
-    const cell = Math.max(2, Math.floor(size / (n + 2 * quiet))), c = $("qr");
-    c.width = c.height = cell * (n + 2 * quiet);
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = "#000";
-    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++)
-      if (q.isDark(r, k)) ctx.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell);
-  }
-  $("patientId").value = localStorage.getItem("cp-patient") ||
-                         ("patient-" + String(Math.floor(Math.random() * 900) + 100));
-  $("patientId").oninput = () => { localStorage.setItem("cp-patient", $("patientId").value.trim()); updateSend(); };
   document.querySelectorAll("#sendFmt button").forEach(b => b.onclick = () => {
     sendFmt = b.dataset.f;
     document.querySelectorAll("#sendFmt button").forEach(x => x.classList.toggle("on", x === b));
-    updateSend();
-  });
-  let situation = "";
-  document.querySelectorAll("#situation button").forEach(b => b.onclick = () => {
-    situation = b.dataset.s;
-    document.querySelectorAll("#situation button").forEach(x => x.classList.toggle("on", x === b));
-    updateSend();
+    showMessage();
   });
 
-  // ----- Over the network to the hospital server (server/worker.js), with the access code -----
+  // ----- Login: username and password give a token, sent as "Authorization: Bearer <token>" -----
   const params = new URLSearchParams(location.search);
   const withServer = page => page + (params.get("server") ? "?server=" + encodeURIComponent(params.get("server")) : "");
-  let accessKey = localStorage.getItem("cp-key") || "", account = null;
-  if (location.hash.startsWith("#key=")) {               // from the QR code on the slip; "#..." never reaches GitHub
-    accessKey = decodeURIComponent(location.hash.slice(5));
-    localStorage.setItem("cp-key", accessKey);
+  $("nisLink").href = withServer("nis.html");
+  let token = localStorage.getItem("cp-key") || "", account = null;
+  if (location.hash.startsWith("#key=")) {               // from the QR code on a slip; "#..." never reaches GitHub
+    token = decodeURIComponent(location.hash.slice(5));
+    localStorage.setItem("cp-key", token);
     history.replaceState(null, "", location.pathname + location.search);
   }
   function showAccount() {
     $("loginBox").hidden = !!account; $("loggedBox").hidden = !account;
-    $("acctTop").hidden = !account;
-    if (account) {
-      const who = account.username ? `${account.username}, patient ${account.patient}` : account.patient;
-      text("loggedAs", `${who} (group ${account.group})`);
-      text("acctTop", `Logged in to the hospital system as ${who}.`);
-      $("patientId").value = account.patient;
-    }
-    $("patientId").disabled = !!account;
-    updateSend();
+    if (account) text("loggedAs", `${account.username || "slip account"}, patient ID ${account.patient}`);
+    $("serverBtn").disabled = !account;
+    text("sendHint", account ? "" : "Log in at the top of the page to send.");
+    showMessage();
   }
-  async function login(k) {
-    const v = $("serverVerdict");
+  function loginError(msg) { $("loginErr").textContent = msg; $("loginErr").hidden = !msg; }
+  async function useToken(k) {
     try {
       const r = await MI.api("/me", { key: k });
-      if (r.ok && r.data.patient) {
-        account = r.data; accessKey = k; localStorage.setItem("cp-key", k);
-        $("serverRes").hidden = true;
-      } else {
+      if (r.ok && r.data.patient) { account = r.data; token = k; localStorage.setItem("cp-key", k); loginError(""); }
+      else {
         account = null;
-        if (r.status === 401) localStorage.removeItem("cp-key");
-        $("serverRes").hidden = false; v.className = "verdict bad";
-        v.textContent = r.ok ? "This is the teacher key: log in with a student access code." : r.error;
-        $("serverAnswer").textContent = ""; $("recordLinkP").hidden = true;
+        if (r.status === 401) { localStorage.removeItem("cp-key"); token = ""; }
+        loginError(r.ok ? "This is the teacher key: log in as a student." : r.error);
       }
-    } catch (e) {
-      $("serverRes").hidden = false; v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;
-    }
+    } catch (e) { loginError("The server cannot be reached: " + e.message); }
     showAccount();
   }
   $("loginBtn").onclick = async () => {
     const code = $("accessKey").value.trim();
-    if (code) return login(code);
-    // username and password -> a token, which is then sent as the bearer token like an access code
+    if (code) return useToken(code);
     try {
       const r = await MI.api("/login", { method: "POST", body: { username: $("loginUser").value.trim(), password: $("loginPass").value } });
       $("loginPass").value = "";
-      if (r.ok) return login(r.data.token);
-      $("serverRes").hidden = false; $("serverVerdict").className = "verdict bad"; $("serverVerdict").textContent = r.error;
-      $("serverAnswer").textContent = ""; $("recordLinkP").hidden = true;
-    } catch (e) {
-      $("serverRes").hidden = false; $("serverVerdict").className = "verdict bad"; $("serverVerdict").textContent = "The server cannot be reached: " + e.message;
-    }
+      if (r.ok) return useToken(r.data.token);
+      loginError(r.error);
+    } catch (e) { loginError("The server cannot be reached: " + e.message); }
   };
   $("logoutLink").onclick = e => {
     e.preventDefault();
-    if (accessKey) MI.api("/logout", { method: "POST", key: accessKey }).catch(() => {});
-    account = null; accessKey = ""; localStorage.removeItem("cp-key");
-    $("patientId").value = localStorage.getItem("cp-patient") || "";
+    if (token) MI.api("/logout", { method: "POST", key: token }).catch(() => {});
+    account = null; token = ""; localStorage.removeItem("cp-key");
     $("serverRes").hidden = true; showAccount();
   };
-  if (accessKey) login(accessKey);
+  showAccount();
+  if (token) useToken(token);
 
   $("serverBtn").onclick = async () => {
     const v = $("serverVerdict"), m = measurement();
-    $("serverRes").hidden = false; $("recordLinkP").hidden = true;
+    $("serverRes").hidden = false;
     $("serverBtn").disabled = true; v.className = "verdict"; v.textContent = "Sending…"; $("serverAnswer").textContent = "";
     try {
-      const r = await MI.send(sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), accessKey, "from Camera Pulse");
+      const r = await MI.send(sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), token, "from Camera Pulse");
       v.className = "verdict " + (!r.accepted ? "bad" : r.dup ? "dup" : "ok");
-      v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : `Stored in the record of ${m.patient}`;
+      v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : "Stored in your record";
       $("serverAnswer").textContent = r.request + "\n\n" + r.answer;
-      $("recordLink").href = withServer("nis.html");
-      $("recordLinkP").hidden = !r.accepted;
     } catch (e) {
       v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;
-    } finally { $("serverBtn").disabled = false; }
-  };
-
-  $("openNis").onclick = () => window.open(link, "_blank");
-  $("shareBtn").onclick = async () => {
-    if (navigator.share) {
-      try { await navigator.share({ title: "Heart rate measurement", text: "Open in the hospital system (NIS)", url: link }); }
-      catch (e) { /* the user closed the share sheet */ }
-      return;
-    }
-    try { await navigator.clipboard.writeText(link); text("shareBtn", "Link copied"); }
-    catch (e) { text("shareBtn", "Copy failed"); }
-    setTimeout(() => text("shareBtn", "Share link"), 1500);
-  };
-  $("qrBtn").onclick = () => {
-    const show = $("qr").hidden;
-    $("qr").hidden = $("qrNote").hidden = !show;
-    text("qrBtn", show ? "Hide QR code" : "Show QR code");
-    if (show) drawQR();
+    } finally { $("serverBtn").disabled = !account; }
   };
 
   $("analyzeBtn").onclick = () => {
@@ -862,7 +713,6 @@ if (typeof document !== "undefined") (() => {
     const file = $("videoFile").files[0]; $("videoFile").value = "";
     if (file) evaluateVideo(file);
   };
-  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showMessage(b.dataset.fmt));
   function download(name, csv) {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -875,11 +725,6 @@ if (typeof document !== "undefined") (() => {
   }
   $("dlSignal").onclick = () => download(`ppg-signal-${stamp()}.csv`, proc.signalCSV());
   $("dlBeats").onclick = () => download(`ppg-beats-${stamp()}.csv`, proc.beatsCSV());
-  $("copyBtn").onclick = async () => {
-    try { await navigator.clipboard.writeText(currentText); text("copyBtn", "Copied"); }
-    catch (e) { text("copyBtn", "Copy failed"); }
-    setTimeout(() => text("copyBtn", "Copy"), 1500);
-  };
   window.addEventListener("resize", resizePlots);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { readColors(); resizePlots(); });
   readColors();

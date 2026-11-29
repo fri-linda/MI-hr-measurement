@@ -3,11 +3,11 @@
 
 -- An account is either imported (username = LDAP login, password = UPN number) or generated with
 -- an access code for a printed slip. Only salted hashes of passwords and codes are stored.
--- The patient pseudonym (e.g. sova-37) is what appears in the messages and in the records.
+-- The patient identifier (8 random digits, the last a Luhn check digit) is what appears in the messages and records.
 CREATE TABLE IF NOT EXISTS account (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   grp          TEXT    NOT NULL,                 -- group, e.g. UT-0900
-  patient      TEXT    NOT NULL UNIQUE,          -- pseudonym
+  patient      TEXT    NOT NULL UNIQUE,          -- patient identifier, e.g. 48271936
   username     TEXT    UNIQUE,                   -- LDAP login (imported accounts)
   pass_salt    TEXT,
   pass_hash    TEXT,                             -- SHA-256 of salt + ":" + password
@@ -35,7 +35,6 @@ CREATE TABLE IF NOT EXISTS measurement (
   time_ms   INTEGER NOT NULL,                  -- start of the measurement, ms since 1970 UTC
   tz        INTEGER NOT NULL,                  -- minutes east of UTC
   dur       INTEGER NOT NULL,                  -- seconds
-  situation TEXT,                              -- rest, exercise, recovery or NULL
   format    TEXT    NOT NULL,                  -- FHIR (JSON) or HL7 v2
   via       TEXT    NOT NULL,
   received  INTEGER NOT NULL,

@@ -3,7 +3,7 @@
  * Accounts are imported from the list of students (username = LDAP login, password = UPN number) or
  * generated with an access code for a printed slip. POST /login returns a token; every other request
  * carries "Authorization: Bearer <token or access code>". Only salted hashes are stored. In messages
- * and records a student appears under a generated pseudonym (e.g. sova-37), not the login.
+ * and records a student appears under a random patient identifier (e.g. 48271936), not the login.
  * A student sees only their own measurements and those of classmates who shared theirs.
  *
  * Student (access code):
@@ -14,7 +14,7 @@
  *   DELETE /measurements/N                                    -> delete one own measurement
  *   GET    /fhir/Observation[?patient=P]                     -> FHIR Bundle (searchset)
  *   GET    /fhir/Observation/N
- *   POST   /consent  {"patient": "liska-12"}                 -> liska-12 may see my measurements
+ *   POST   /consent  {"patient": "30571942"}                 -> 30571942 may see my measurements
  *   DELETE /consent/P                                         -> take it back
  * Teacher (TEACHER_KEY, a Cloudflare secret):
  *   POST   /admin/accounts/import {"accounts": [{"username", "password", "group"}]}  (at most 25 at once)
@@ -63,10 +63,21 @@ async function sha256(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
-const ANIMALS = ["sova", "liska", "jez", "bobor", "srnka", "rys", "kuna", "vydra", "jazvec", "drozd", "sokol", "orol",
-                 "kamzik", "svist", "vevericka", "zajac", "medved", "vlk", "datel", "hrdlicka", "lastovicka", "zubor",
-                 "losos", "pstruh", "mlok", "bocian", "volavka", "sykorka", "jelen", "tchor"];
-const newPatient = () => ANIMALS[Math.floor(Math.random() * ANIMALS.length)] + "-" + String(Math.floor(Math.random() * 90) + 10);
+// Patient identifier as hospitals use them: 7 random digits and a Luhn check digit (catches a mistyped digit)
+function luhn(digits) {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = +digits[digits.length - 1 - i];
+    if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return String((10 - sum % 10) % 10);
+}
+function newPatient() {
+  const r = crypto.getRandomValues(new Uint32Array(1))[0];
+  const body = String(1000000 + r % 9000000);          // 7 digits, no leading zero
+  return body + luhn(body);
+}
 
 function sameKey(a, b) {             // comparison without an early exit
   if (a.length !== b.length) return false;
@@ -153,12 +164,12 @@ const SELECT_M = `SELECT m.*, a.patient, a.grp FROM measurement m JOIN account a
 
 function toObservation(row) {
   const o = JSON.parse(MI.buildFHIR({ id: row.msg_id, patient: row.patient, bpm: row.bpm, sdnn: row.sdnn ?? 0,
-                                      start: row.time_ms, dur: row.dur, tz: row.tz, situation: row.situation }));
+                                      start: row.time_ms, dur: row.dur, tz: row.tz }));
   if (row.sdnn === null) delete o.component;
   return { resourceType: "Observation", id: String(row.n), meta: { lastUpdated: new Date(row.received).toISOString() }, ...o };
 }
 const item = r => ({ n: r.n, id: r.msg_id, patient: r.patient, group: r.grp, bpm: r.bpm, sdnn: r.sdnn, timeMs: r.time_ms,
-                     tz: r.tz, dur: r.dur, situation: r.situation, format: r.format, via: r.via, received: r.received });
+                     tz: r.tz, dur: r.dur, format: r.format, via: r.via, received: r.received });
 
 // Accounts whose measurements the user may see: own + those who shared with them; the teacher sees a group
 async function visible(env, user, url) {
@@ -218,11 +229,11 @@ async function receive(request, env, url, user, kind) {
     const { count } = await env.DB.prepare("SELECT COUNT(*) AS count FROM measurement WHERE account = ? AND received > ?").bind(account.id, since).first();
     if (count >= MAX_PER_ACCOUNT) return problem(429, "throttled", `${account.patient} already has ${MAX_PER_ACCOUNT} measurements in 7 days.`);
     row = await env.DB.prepare(
-      `INSERT INTO measurement (account, msg_id, bpm, sdnn, time_ms, tz, dur, situation, format, via, received)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO measurement (account, msg_id, bpm, sdnn, time_ms, tz, dur, format, via, received)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (account, msg_id) DO UPDATE SET received = received RETURNING *`)
       .bind(account.id, p.id || "NIS-" + crypto.randomUUID(), Number(p.value), p.sdnn, p.timeMs, p.tz || 0,
-            p.dur || 0, MI.situationOf(p.note), p.format, via, now).first();
+            p.dur || 0, p.format, via, now).first();
   }
 
   // The checks travel in a header, so the answer itself stays a normal FHIR or HL7 answer

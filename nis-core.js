@@ -1,6 +1,5 @@
 /* The receiving side of the hospital system: reading FHIR and HL7 v2 messages, the checks and
- * the answers. Shared by the page nis.html (when it works on its own in the browser) and by the
- * hospital server (server/worker.js), so both check every message in exactly the same way.
+ * the answers. Used by the hospital server (server/worker.js).
  */
 "use strict";
 
@@ -35,7 +34,6 @@ const NIS = (() => {
     p.sdnn = sd && sd.valueQuantity && typeof sd.valueQuantity.value === "number" ? sd.valueQuantity.value : null;
     const per = o.effectivePeriod;
     p.dur = per && per.start && per.end ? Math.round((Date.parse(per.end) - Date.parse(per.start)) / 1000) || 0 : 0;
-    p.note = (o.note || []).map(n => n && n.text).filter(Boolean).join(" ");
     return p;
   }
 
@@ -69,7 +67,6 @@ const NIS = (() => {
     const sd = obxs.find(f => (f[3] || "").split("^")[0] === "80404-7");
     p.sdnn = sd && /^[+-]?\d+(\.\d+)?$/.test(sd[5] || "") ? Number(sd[5]) : null;
     p.dur = 0;
-    p.note = segs.filter(s => s.startsWith("NTE|")).map(s => F(s)[3] || "").join(" ");
     return p;
   }
 
@@ -139,12 +136,6 @@ const NIS = (() => {
     checks.filter(c => c.status === "error" && c.hl7).forEach(c => seg.push(`ERR||${c.hl7[0]}|${c.hl7[1]}^${c.hl7[2]}^HL70357|E`));
     return seg.join("\r");
   }
-  function ackMeaning(p, accepted, dup) {
-    return p.syntaxError ? "AR = rejected, the message could not be read"
-         : accepted ? (dup ? "AA = accepted (already stored before, not stored again)" : "AA = accepted and stored")
-         : "AE = error, the message was not stored";
-  }
-
   // FHIR OperationOutcome with the errors
   function outcome(checks) {
     return { resourceType: "OperationOutcome",
@@ -152,16 +143,7 @@ const NIS = (() => {
                           .map(c => ({ severity: "error", code: c.fhir ? c.fhir[0] : "invalid", diagnostics: c.fhir ? c.fhir[1] : c.detail })) };
   }
 
-  // The answer as text, for the page when it works on its own (no server)
-  function answerText(p, checks, accepted, dup, storedN) {
-    if (p.format === "HL7 v2" || (p.syntaxError && /HL7|MSH/.test(p.syntaxError)))
-      return ack(p, checks, accepted).replace(/\r/g, "\n") + "\n\n(" + ackMeaning(p, accepted, dup) + ")";
-    if (accepted) return dup ? "HTTP/1.1 200 OK\n\n(already stored before, the same identifier: not created again)"
-                             : `HTTP/1.1 201 Created\nLocation: Observation/${storedN}/_history/1`;
-    return "HTTP/1.1 400 Bad Request\nContent-Type: application/fhir+json\n\n" + JSON.stringify(outcome(checks), null, 2);
-  }
-
-  return { parse, parseFHIR, parseHL7, check, ack, ackMeaning, outcome, answerText, hl7Ts };
+  return { parse, parseFHIR, parseHL7, check, ack, outcome, hl7Ts };
 })();
 
 if (typeof module !== "undefined") module.exports = NIS;

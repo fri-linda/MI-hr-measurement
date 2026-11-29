@@ -32,9 +32,9 @@ const Login = (() => {
       } else {
         me = null;
         if (r.status === 401) { localStorage.removeItem(STORE); token = ""; }
-        error(r.ok ? "The teacher key works only in the hospital system. Log in with a student account here." : r.error);
+        error(r.ok ? "The teacher key is valid only in the hospital information system. Please sign in with a student account." : r.error);
       }
-    } catch (e) { error("The server cannot be reached: " + e.message); }
+    } catch (e) { error("The server is not available: " + e.message); }
     show();
   }
 
@@ -46,7 +46,7 @@ const Login = (() => {
       const r = await MI.api("/login", { method: "POST", body: { username: $("loginUser").value.trim(), password: $("loginPass").value } });
       $("loginPass").value = "";
       if (r.ok) await useToken(r.data.token); else error(r.error);
-    } catch (e) { error("The server cannot be reached: " + e.message); }
+    } catch (e) { error("The server is not available: " + e.message); }
     finally { $("loginBtn").disabled = false; }
   }
 

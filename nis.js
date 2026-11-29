@@ -35,7 +35,7 @@
       if (r.status === 401) { Login.logout(); return; }
       rows = r.ok ? r.data.measurements : [];
       render();
-    } catch (e) { note("The hospital server cannot be reached: " + e.message); }
+    } catch (e) { note("The server is not available: " + e.message); }
     finally { busy = false; }
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
@@ -67,8 +67,8 @@
   const Q = p => p === "own" ? P.hr : P[p];   // own = heart rate, only from Camera Pulse or the simulator
   const fmt = (x, q) => q.lo2 !== undefined ? `${x.v}/${x.v2}` : x.v.toFixed(q.dec);
   const out = x => { const q = Q(x.p); return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
-  const rangeText = q => q.lo === undefined ? "" : q.lo2 !== undefined ? `usual range ${q.lo} to ${q.hi} / ${q.lo2} to ${q.hi2} ${q.unit}`
-                                                : `usual range ${q.lo} to ${q.hi} ${q.unit}`;
+  const rangeText = q => q.lo === undefined ? "" : q.lo2 !== undefined ? `reference range ${q.lo} to ${q.hi} / ${q.lo2} to ${q.hi2} ${q.unit}`
+                                                : `reference range ${q.lo} to ${q.hi} ${q.unit}`;
   const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
 
   // ----- Rendering -----
@@ -77,19 +77,19 @@
     if (!me || !P) return;
     note("");
     const all = points();
-    $("recordTitle").textContent = me.teacher ? `Record of patient ${patient}` : "My record";
+    $("recordTitle").textContent = me.teacher ? `Patient record: ${patient}` : "Patient record";
 
     // one tile for the own measurements, one per vital sign of the home monitor
     $("vitals").innerHTML = ["own", ...Object.keys(P).filter(k => k !== "hr")].map(k => {
       const q = Q(k);
       const a = all.filter(x => x.p === k), last = a[a.length - 1];
-      let sub = "no values in this time";
+      let sub = "no values in this period";
       if (a.length && q.lo === undefined) {
         const d = last.v - a[0].v; sub = `change ${d >= 0 ? "+" : ""}${d.toFixed(q.dec)} ${q.unit}`;
       } else if (a.length) {
-        const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside</span>` : `all ${a.length} in range`;
+        const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside</span>` : `all ${a.length} within range`;
       }
-      if (k === "own" && !a.length) sub = "none yet: Camera Pulse or the simulator";
+      if (k === "own" && !a.length) sub = "no measurements";
       return `<button class="vital${k === "own" ? " own" : ""}${k === sel ? " on" : ""}" data-p="${k}" style="--c: ${colorVar(k)}"><span class="name">${esc(q.name)}</span>` +
              `<span class="val">${last ? esc(fmt(last, q)) : "–"} <small>${esc(q.unit)}</small></span><span class="sub">${sub}</span></button>`;
     }).join("");
@@ -100,7 +100,7 @@
   function renderDetail(a) {
     const q = Q(sel);
     $("detailTitle").textContent = `${q.name} (${q.unit})`;
-    $("detailNote").textContent = [rangeText(q), sel === "own" ? "sent by you from Camera Pulse or the simulator, in the order they arrived (the newest on the right)" : "from the home monitor, every 4 hours"].filter(Boolean).join("; ");
+    $("detailNote").textContent = [rangeText(q), sel === "own" ? "measured with Camera Pulse or the device simulator, in order of arrival (most recent on the right)" : "home monitoring device, every 4 hours"].filter(Boolean).join("; ");
     const tile = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
     if (!a.length) { $("stats").innerHTML = ""; $("mtable").innerHTML = ""; drawChart([], q); return; }
     const last = a[a.length - 1], two = q.lo2 !== undefined;
@@ -108,14 +108,14 @@
     const lo = Math.min(...a.map(x => x.v)), hi = Math.max(...a.map(x => x.v));
     $("stats").innerHTML = tile(esc(fmt(last, q)), "latest") + tile(m, "mean") +
       tile(two ? `${lo} to ${hi}` : `${lo.toFixed(q.dec)} to ${hi.toFixed(q.dec)}`, two ? "systolic lowest to highest" : "lowest to highest") +
-      (q.lo === undefined ? tile(`${a.length}`, "values") : tile(`${a.filter(out).length} of ${a.length}`, "outside the range"));
+      (q.lo === undefined ? tile(`${a.length}`, "values") : tile(`${a.filter(out).length} of ${a.length}`, "outside the reference range"));
 
     const k = sel + hours + JSON.stringify(a.map(x => [x.t, x.v, x.v2])) + innerWidth;
     if (k !== shownKey) { shownKey = k; drawChart(a, q); }
     $("tableTitle").textContent = `All ${a.length} values`;
     $("mtable").innerHTML = a.slice().reverse().map(x =>
       `<tr><td>${esc(x.own ? fmtOwn(x.t) : fmtTime(x.t))}</td><td class="${out(x) ? "bpm-out" : ""}">${esc(fmt(x, q))} ${esc(q.unit)}</td>` +
-      `<td>${x.own ? `<span class="ownsrc">${esc(x.via)}</span>` : "home monitor"}</td>` +
+      `<td>${x.own ? `<span class="ownsrc">${esc(x.via)}</span>` : "home monitoring device"}</td>` +
       `<td>${x.own ? `<button class="x" title="Delete this measurement" data-del="${x.n}">✕</button>` : ""}</td></tr>`).join("");
   }
 
@@ -171,7 +171,7 @@
       const xt = L + (tk - t0) / (now - t0) * (W - L - R);
       if (xt > L + 16 && xt < W - R - 16) ctx.fillText(label, xt, H - B + 6);
     }
-    if (!a.length) { ctx.textAlign = "center"; ctx.fillText(byOrder ? "No heart rate yet: measure with Camera Pulse or use the simulator" : "No values in this time", (L + W - R) / 2, H / 2); $("legend").innerHTML = ""; return; }
+    if (!a.length) { ctx.textAlign = "center"; ctx.fillText(byOrder ? "No heart rate values. Measure with Camera Pulse or use the device simulator." : "No values in the selected period", (L + W - R) / 2, H / 2); $("legend").innerHTML = ""; return; }
     // lines
     const series = q.lo2 !== undefined ? [["v", c1], ["v2", c2]] : [["v", c1]];
     for (const [f, col] of series) {
@@ -194,9 +194,9 @@
          t: `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>` })[shape] + `</svg>`;
     const dash = `<svg width="18" height="10" aria-hidden="true"><path d="M0 5 H6 M10 5 H18" stroke="${c1}" stroke-width="2"/></svg>`;
     const items = q.lo2 !== undefined ? [[mark("c", c1), "systolic"], [dash, "diastolic"], ["╌", "limits 140 and 90"]]
-                                     : [[mark("c", c1), byOrder ? "your measurements, the last 30 in this time" : "home monitor"]];
-    if (q.lo !== undefined && q.lo2 === undefined) items.push([`<i style="display:inline-block;width:14px;height:10px;background:var(--line)"></i>`, `usual range ${q.lo} to ${q.hi}`]);
-    if (q.lo !== undefined) items.push([mark("t", bad), "outside the range"]);
+                                     : [[mark("c", c1), byOrder ? "measured values (the last 30 in the period)" : "home monitoring device"]];
+    if (q.lo !== undefined && q.lo2 === undefined) items.push([`<i style="display:inline-block;width:14px;height:10px;background:var(--line)"></i>`, `reference range ${q.lo} to ${q.hi}`]);
+    if (q.lo !== undefined) items.push([mark("t", bad), "outside the reference range"]);
     $("legend").innerHTML = items.map(([m, t]) => `<span>${m} ${esc(t)}</span>`).join("");
   }
   function tipAt(clientX, clientY) {
@@ -205,7 +205,7 @@
     for (const p of chartPts) { const dd = Math.hypot(p.x - x, p.y - y); if (dd < d) { d = dd; best = p; } }
     if (!best) { tip.hidden = true; return; }
     const m = best.m, q = Q(m.p);
-    tip.innerHTML = `<b>${esc(fmt(m, q))} ${esc(q.unit)}</b><br>${esc(m.own ? fmtOwn(m.t) : fmtTime(m.t))}<br>${m.own ? esc(m.via) : "home monitor"}`;
+    tip.innerHTML = `<b>${esc(fmt(m, q))} ${esc(q.unit)}</b><br>${esc(m.own ? fmtOwn(m.t) : fmtTime(m.t))}<br>${m.own ? esc(m.via) : "home monitoring device"}`;
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(best.x + 10, b.width - tip.offsetWidth - 4)) + "px";
     tip.style.top = Math.max(0, best.y - tip.offsetHeight - 8) + "px";
@@ -234,7 +234,7 @@
   $("csvBtn").onclick = () => {
     const csv = ["patient,time_utc,parameter,value,value2,unit,source"].concat(points().map(x => {
       const q = Q(x.p);
-      return [patient, new Date(x.t).toISOString(), x.p, x.v, x.v2 ?? "", q.unit, x.own ? x.via : "home monitor"].join(",");
+      return [patient, new Date(x.t).toISOString(), x.p, x.v, x.v2 ?? "", q.unit, x.own ? x.via : "home monitoring device"].join(",");
     }));
     download(`${patient}-${hours}h.csv`, csv.join("\n"), "text/csv");
   };
@@ -278,7 +278,7 @@
     const text = simulated(kind);
     let r;
     try { r = await MI.send(text, Login.token, "device simulator"); }
-    catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
+    catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The server is not available"); return; }
     const refused = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found" }[r.status];
     showResult(text, r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
     if (r.accepted) { sel = "own"; refresh(); }
@@ -287,7 +287,7 @@
     $("result").hidden = false;
     const v = $("verdict");
     v.className = "verdict " + (!accepted ? "bad" : dup ? "dup" : "ok");
-    v.textContent = title || (!accepted ? "Rejected: the message was not stored" : dup ? "Received before: not stored again" : "Accepted and stored in your record");
+    v.textContent = title || (!accepted ? "Rejected: the message was not stored" : dup ? "Duplicate message: already stored" : "Accepted and stored in the patient record");
     $("sentMsg").innerHTML = MI.highlight(text);
     const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
     $("checks").innerHTML = checks.map(c =>

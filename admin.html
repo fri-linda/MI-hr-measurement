@@ -6,7 +6,7 @@
 <title>Hospital system – accounts (teacher)</title>
 <link rel="icon" href="data:,">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 <style>
   main { max-width: 900px; }
   .row label { display: inline-flex; align-items: center; gap: 6px; }
@@ -27,17 +27,17 @@
 <body>
 <main>
   <header class="topbar noprint">
-    <div class="brand">Hospital system: accounts<small>For the teacher</small></div>
-    <div class="account" id="account" hidden><b>Teacher</b><button class="small" id="logoutBtn">Log out</button></div>
+    <div class="brand">Hospital information system<small>Account administration</small></div>
+    <div class="account" id="account" hidden><b>Teacher</b><button class="small" id="logoutBtn">Sign out</button></div>
   </header>
 
   <div class="card login noprint" id="loginCard">
-    <h2>Log in</h2>
+    <h2>Sign in</h2>
     <form onsubmit="return false">
       <label>Teacher key<input id="tkey" type="password" autocomplete="off"></label>
-      <button class="primary wide" id="loginBtn">Log in</button>
+      <button class="primary wide" id="loginBtn">Sign in</button>
       <p class="err" id="loginErr" hidden></p>
-      <p class="note" style="margin:10px 0 0">The key is kept only in this browser tab.</p>
+      <p class="note" style="margin:10px 0 0">The key is stored only for the current browser tab.</p>
     </form>
   </div>
 
@@ -56,13 +56,13 @@
         <tbody id="accounts"></tbody>
       </table>
       <p class="note" id="accEmpty">No accounts.</p>
-      <p class="note" style="margin:10px 0 0">Students from the list log in with their LDAP login and UPN number
-        (imported with <code>server/import-students.js</code>). To see the measurements of a group, log in to the
+      <p class="note" style="margin:10px 0 0">Students from the list sign in with their LDAP login and UPN number
+        (imported with <code>server/import-students.js</code>). The measurements of a group are available after signing in to the
         <a id="nisLink" href="nis.html" target="_blank">hospital system</a> with the teacher key.</p>
     </div>
 
     <div class="card noprint">
-      <h2>Extra accounts with printed slips</h2>
+      <h2>Additional accounts with printed access slips</h2>
       <p class="note" style="margin:0 0 10px">For anyone not on the list, e.g. a guest. Each gets a patient ID and an
         access code. The server keeps only a hash of the code, so <b>print or download the slips right away</b>;
         later a code can only be replaced by a new one. Accounts end on 14. 2. 2027.</p>
@@ -88,8 +88,8 @@
   </div>
 </main>
 
-<script src="messages.js?v=14"></script>
-<script src="vendor/qrcode.js?v=14"></script>
+<script src="messages.js?v=15"></script>
+<script src="vendor/qrcode.js?v=15"></script>
 <script>
 "use strict";
 (() => {
@@ -149,11 +149,11 @@
       d.className = "slip";
       d.appendChild(qrCanvas(slipLink(a.key)));
       const t = document.createElement("div");
-      t.innerHTML = `<div class="small">Medical Informatics, hospital system account, group ${esc(a.group)}</div>` +
+      t.innerHTML = `<div class="small">Medical Informatics: hospital information system account, group ${esc(a.group)}</div>` +
         `<div class="who">Patient: ${esc(a.patient)}</div><div class="key">${esc(a.key)}</div>` +
-        `<div class="small">Scan with the phone camera: Camera Pulse opens logged in.<br>` +
-        `On a computer: ${esc(base)}nis.html, log in with the code.<br>` +
-        `Keep the code to yourself. Valid until 14. 2. 2027.</div>`;
+        `<div class="small">Scan the QR code with the phone camera to open Camera Pulse signed in.<br>` +
+        `On a computer: ${esc(base)}nis.html, sign in with the access code.<br>` +
+        `The access code is personal. Valid until 14. 2. 2027.</div>`;
       d.appendChild(t);
       $("slips").appendChild(d);
     }

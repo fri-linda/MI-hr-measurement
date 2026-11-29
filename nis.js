@@ -7,6 +7,9 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const pad = x => String(x).padStart(2, "0");
   const fmtTime = ms => { const d = new Date(ms); return `${d.getDate()}. ${d.getMonth() + 1}. ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  // own measurements can come seconds apart: today with seconds, older with the date
+  const fmtOwn = ms => { const d = new Date(ms);
+    return d.toDateString() === new Date().toDateString() ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : fmtTime(ms); };
   const HOUR = 3600 * 1000;
 
   let me = null;                  // the answer of GET /me
@@ -57,11 +60,12 @@
   function points() {
     const from = Date.now() - hours * HOUR;
     const own = rows.filter(x => x.patient === patient)
-                    .map(x => ({ p: "hr", t: x.timeMs, v: Math.round(x.bpm), own: true, n: x.n, via: x.via }));
+                    .map(x => ({ p: "own", t: x.timeMs, v: Math.round(x.bpm), own: true, n: x.n, via: x.via }));
     return monitor.concat(own).filter(x => x.t >= from).sort((a, b) => a.t - b.t);
   }
+  const Q = p => p === "own" ? { ...P.hr, name: "My heart rate measurements" } : P[p];   // own = heart rate from Camera Pulse or the simulator
   const fmt = (x, q) => q.lo2 !== undefined ? `${x.v}/${x.v2}` : x.v.toFixed(q.dec);
-  const out = x => { const q = P[x.p]; return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
+  const out = x => { const q = Q(x.p); return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
   const rangeText = q => q.lo === undefined ? "" : q.lo2 !== undefined ? `usual range ${q.lo} to ${q.hi} / ${q.lo2} to ${q.hi2} ${q.unit}`
                                                 : `usual range ${q.lo} to ${q.hi} ${q.unit}`;
   const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
@@ -74,8 +78,9 @@
     const all = points();
     $("recordTitle").textContent = me.teacher ? `Record of patient ${patient}` : "My record";
 
-    // one tile per vital sign
-    $("vitals").innerHTML = Object.entries(P).map(([k, q]) => {
+    // one tile for the own measurements, one per vital sign of the home monitor
+    $("vitals").innerHTML = ["own", ...Object.keys(P)].map(k => {
+      const q = Q(k);
       const a = all.filter(x => x.p === k), last = a[a.length - 1];
       let sub = "no values in this time";
       if (a.length && q.lo === undefined) {
@@ -83,7 +88,8 @@
       } else if (a.length) {
         const n = a.filter(out).length; sub = n ? `<span class="sub bad">${n} of ${a.length} outside the range</span>` : `all ${a.length} within the range`;
       }
-      return `<button class="vital${k === sel ? " on" : ""}" data-p="${k}"><span class="name">${esc(q.name)}</span>` +
+      if (k === "own") sub = a.length ? `${a.length} in this time from Camera Pulse and the simulator; ${sub.replace(/<[^>]+>/g, "")}` : "none in this time: measure with Camera Pulse or use the simulator";
+      return `<button class="vital${k === "own" ? " own" : ""}${k === sel ? " on" : ""}" data-p="${k}"><span class="name">${esc(q.name)}</span>` +
              `<span class="val">${last ? esc(fmt(last, q)) : "–"} <small>${esc(q.unit)}</small></span><span class="sub">${sub}</span></button>`;
     }).join("");
     renderDetail(all.filter(x => x.p === sel));
@@ -91,9 +97,9 @@
 
   let shownKey = "";
   function renderDetail(a) {
-    const q = P[sel];
+    const q = Q(sel);
     $("detailTitle").textContent = `${q.name} (${q.unit})`;
-    $("detailNote").textContent = [rangeText(q), sel === "hr" ? "your own measurements (Camera Pulse, the simulator) are added to the home monitor" : "from the home monitor"].filter(Boolean).join("; ");
+    $("detailNote").textContent = [rangeText(q), sel === "own" ? "sent by you from Camera Pulse or the simulator, in the order they arrived (the newest on the right)" : "from the home monitor, every 4 hours"].filter(Boolean).join("; ");
     const tile = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
     if (!a.length) { $("stats").innerHTML = ""; $("mtable").innerHTML = ""; drawChart([], q); return; }
     const last = a[a.length - 1], two = q.lo2 !== undefined;
@@ -107,8 +113,8 @@
     if (k !== shownKey) { shownKey = k; drawChart(a, q); }
     $("tableTitle").textContent = `All ${a.length} values`;
     $("mtable").innerHTML = a.slice().reverse().map(x =>
-      `<tr><td>${esc(fmtTime(x.t))}</td><td class="${out(x) ? "bpm-out" : ""}">${esc(fmt(x, q))} ${esc(q.unit)}</td>` +
-      `<td>${x.own ? esc(x.via) : "home monitor"}</td>` +
+      `<tr><td>${esc(x.own ? fmtOwn(x.t) : fmtTime(x.t))}</td><td class="${out(x) ? "bpm-out" : ""}">${esc(fmt(x, q))} ${esc(q.unit)}</td>` +
+      `<td>${x.own ? `<span class="ownsrc">${esc(x.via)}</span>` : "home monitor"}</td>` +
       `<td>${x.own ? `<button class="x" title="Delete this measurement" data-del="${x.n}">✕</button>` : ""}</td></tr>`).join("");
   }
 
@@ -123,14 +129,18 @@
     const css = getComputedStyle(document.documentElement), v = name => css.getPropertyValue(name).trim();
     const muted = v("--muted"), line = v("--line"), surface = v("--card"), bad = v("--bad");
     const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const c1 = v("--series"), c2 = dark ? "#00a888" : "#00b894", cOwn = dark ? "#e76624" : "#f47230";
+    const byOrder = sel === "own", c1 = byOrder ? v("--own") : v("--series"), c2 = dark ? "#00a888" : "#00b894";
+    if (byOrder) a = a.slice(-30);                // the last 30 measurements, evenly spaced
     const L = 44, R = 12, T = 10, B = 24;
     const now = Date.now(), t0 = now - hours * HOUR;
     const vals = a.flatMap(x => x.v2 !== undefined ? [x.v, x.v2] : [x.v]).concat(q.lo !== undefined ? [q.lo2 ?? q.lo, q.hi] : []);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (!vals.length) { lo = 0; hi = 1; }
     const padV = (hi - lo) * 0.12 || 1; lo -= padV; hi += padV;
-    const X = t => L + (t - t0) / (now - t0) * (W - L - R), Y = y => T + (hi - y) / (hi - lo) * (H - T - B);
+    const idx = new Map(a.map((x, i) => [x, i])), n = a.length, padX = 16;
+    const X = byOrder ? x => n === 1 ? (L + W - R) / 2 : L + padX + idx.get(x) / (n - 1) * (W - L - R - 2 * padX)
+                      : x => L + (x.t - t0) / (now - t0) * (W - L - R);
+    const Y = y => T + (hi - y) / (hi - lo) * (H - T - B);
     // usual range
     if (q.lo !== undefined && q.lo2 === undefined) {
       ctx.fillStyle = line; ctx.globalAlpha = .55; ctx.fillRect(L, Y(q.hi), W - L - R, Y(q.lo) - Y(q.hi)); ctx.globalAlpha = 1;
@@ -153,27 +163,29 @@
     const d0 = new Date(t0); d0.setMinutes(0, 0, 0);
     const tickStep = hours <= 24 ? 4 * HOUR : 24 * HOUR;
     let tk = hours <= 24 ? Math.ceil(t0 / (4 * HOUR)) * 4 * HOUR : new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1).getTime();
-    for (; tk <= now; tk += tickStep) {
+    if (byOrder) {
+      const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 90))));
+      a.forEach((x, i) => { if (i % every === 0 || i === n - 1) ctx.fillText(fmtOwn(x.t), Math.min(W - R - 34, Math.max(L + 34, X(x))), H - B + 6); });
+    } else for (; tk <= now; tk += tickStep) {
       const d = new Date(tk), label = hours <= 24 ? `${pad(d.getHours())}:00` : `${d.getDate()}. ${d.getMonth() + 1}.`;
-      if (X(tk) > L + 16 && X(tk) < W - R - 16) ctx.fillText(label, X(tk), H - B + 6);
+      const xt = L + (tk - t0) / (now - t0) * (W - L - R);
+      if (xt > L + 16 && xt < W - R - 16) ctx.fillText(label, xt, H - B + 6);
     }
-    if (!a.length) { ctx.textAlign = "center"; ctx.fillText("No values in this time", (L + W - R) / 2, H / 2); return; }
-    // lines of the home monitor
+    if (!a.length) { ctx.textAlign = "center"; ctx.fillText("No values in this time", (L + W - R) / 2, H / 2); $("legend").innerHTML = ""; return; }
+    // lines
     const series = q.lo2 !== undefined ? [["v", c1], ["v2", c2]] : [["v", c1]];
     for (const [f, col] of series) {
-      const m = a.filter(x => !x.own);
       ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
-      m.forEach((x, i) => i ? ctx.lineTo(X(x.t), Y(x[f])) : ctx.moveTo(X(x.t), Y(x[f]))); ctx.stroke();
+      a.forEach((x, i) => i ? ctx.lineTo(X(x), Y(x[f])) : ctx.moveTo(X(x), Y(x[f]))); ctx.stroke();
     }
-    // points: own measurements as squares, outside the range as red triangles
+    // points: outside the range as red triangles
     for (const x of a) for (const [f, col] of series) {
-      const px = X(x.t), py = Y(x[f]);
+      const px = X(x), py = Y(x[f]);
       const isOut = q.lo !== undefined && (f === "v" ? (x.v < q.lo || x.v > q.hi) : (x.v2 < q.lo2 || x.v2 > q.hi2));
       ctx.beginPath();
       if (isOut) { ctx.moveTo(px, py - 7); ctx.lineTo(px + 6.5, py + 5); ctx.lineTo(px - 6.5, py + 5); ctx.closePath(); }
-      else if (x.own) ctx.rect(px - 5, py - 5, 10, 10);
-      else ctx.arc(px, py, hours <= 24 ? 4 : 3, 0, 2 * Math.PI);
-      ctx.fillStyle = isOut ? bad : x.own ? cOwn : col; ctx.strokeStyle = surface; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke();
+      else ctx.arc(px, py, byOrder || hours <= 24 ? 4.5 : 3, 0, 2 * Math.PI);
+      ctx.fillStyle = isOut ? bad : col; ctx.strokeStyle = surface; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke();
       chartPts.push({ x: px, y: py, m: x });
     }
     // legend
@@ -181,8 +193,7 @@
       ({ c: `<circle cx="6" cy="6" r="4.5" fill="${color}"/>`, s: `<rect x="1.5" y="1.5" width="9" height="9" fill="${color}"/>`,
          t: `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>` })[shape] + `</svg>`;
     const items = q.lo2 !== undefined ? [[mark("c", c1), "systolic"], [mark("c", c2), "diastolic"], ["╌", "limits 140 and 90"]]
-                                     : [[mark("c", c1), "home monitor"]];
-    if (a.some(x => x.own)) items.push([mark("s", cOwn), "your measurements"]);
+                                     : [[mark("c", c1), byOrder ? "your measurements, the last 30 in this time" : "home monitor"]];
     if (q.lo !== undefined && q.lo2 === undefined) items.push([`<i style="display:inline-block;width:14px;height:10px;background:var(--line)"></i>`, `usual range ${q.lo} to ${q.hi}`]);
     if (q.lo !== undefined) items.push([mark("t", bad), "outside the range"]);
     $("legend").innerHTML = items.map(([m, t]) => `<span>${m} ${esc(t)}</span>`).join("");
@@ -192,8 +203,8 @@
     let best = null, d = 16;
     for (const p of chartPts) { const dd = Math.hypot(p.x - x, p.y - y); if (dd < d) { d = dd; best = p; } }
     if (!best) { tip.hidden = true; return; }
-    const m = best.m, q = P[m.p];
-    tip.innerHTML = `<b>${esc(fmt(m, q))} ${esc(q.unit)}</b><br>${esc(fmtTime(m.t))}<br>${m.own ? esc(m.via) : "home monitor"}`;
+    const m = best.m, q = Q(m.p);
+    tip.innerHTML = `<b>${esc(fmt(m, q))} ${esc(q.unit)}</b><br>${esc(m.own ? fmtOwn(m.t) : fmtTime(m.t))}<br>${m.own ? esc(m.via) : "home monitor"}`;
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(best.x + 10, b.width - tip.offsetWidth - 4)) + "px";
     tip.style.top = Math.max(0, best.y - tip.offsetHeight - 8) + "px";
@@ -221,7 +232,7 @@
   }
   $("csvBtn").onclick = () => {
     const csv = ["patient,time_utc,parameter,value,value2,unit,source"].concat(points().map(x => {
-      const q = P[x.p];
+      const q = Q(x.p);
       return [patient, new Date(x.t).toISOString(), x.p, x.v, x.v2 ?? "", q.unit, x.own ? x.via : "home monitor"].join(",");
     }));
     download(`${patient}-${hours}h.csv`, csv.join("\n"), "text/csv");
@@ -269,7 +280,7 @@
     catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
     const refused = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found" }[r.status];
     showResult(text, r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
-    if (r.accepted) { sel = "hr"; refresh(); }
+    if (r.accepted) { sel = "own"; refresh(); }
   }
   function showResult(text, accepted, dup, checks, answer, title) {
     $("result").hidden = false;

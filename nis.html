@@ -15,7 +15,16 @@
   .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
   @media (max-width: 600px) { .vitals { grid-template-columns: 1fr 1fr; } }
   .vital { text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid transparent; }
+  .vital:hover:not(.on) { border-color: var(--line); }
   .vital.on { background: var(--accent-soft); border-color: var(--accent); }
+  /* own measurements and the simulator share one colour */
+  .vital.own { grid-column: 1 / -1; border-left: 4px solid var(--own); }
+  .vital.own.on { background: var(--own-soft); border-color: var(--own); }
+  .vital.own .val { color: var(--own); }
+  #simCard { border-top: 4px solid var(--own); }
+  #simCard h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--own); margin-right: 8px; }
+  .sim button:hover:not(:disabled) { border-color: var(--own); }
+  .ownsrc { color: var(--own); font-weight: 600; }
   .vital .name { display: block; font-size: .78rem; color: var(--muted); }
   .vital .val { display: block; font-size: 1.25rem; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
   .vital .val small { font-size: .78rem; font-weight: 500; color: var(--muted); }
@@ -100,8 +109,8 @@
         <div class="card" id="simCard">
           <h2>Simulate a device</h2>
           <p class="note" style="margin:0 0 12px">Each button makes a measuring device send one heart rate as a FHIR
-            message to the server, the same way Camera Pulse does. Accepted values appear in your record;
-            an invalid message is rejected and the checks show why.</p>
+            message to the server, the same way Camera Pulse does. Accepted values appear in <b>My heart rate
+            measurements</b> (the same colour); an invalid message is rejected and the checks show why.</p>
           <div class="sim" id="sim">
             <button data-sim="normal">Normal value<small>50 to 100 /min</small></button>
             <button data-sim="high">High value<small>above 100 /min</small></button>

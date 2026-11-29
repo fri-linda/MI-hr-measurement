@@ -1,0 +1,12 @@
+name = "mi-nis"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Measurements are deleted 24 hours after they were received
+[triggers]
+crons = ["17 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mi-nis"
+database_id = "092f64f2-f819-4de0-9a81-8967c0a4c495"   # created with: wrangler d1 create mi-nis --jurisdiction eu

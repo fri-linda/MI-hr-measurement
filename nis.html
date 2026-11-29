@@ -61,12 +61,28 @@
     as FHIR or HL7 v2 messages, checks them like a real hospital system and answers the sender.</p>
 
   <div class="card privacy">
-    <h2>Where is the data?</h2>
-    <p class="note" style="margin:0">This page has no server. A measurement gets here only in a link, QR code or
-      code that you bring yourself, and browsers never send the part of a link after <b>#</b> to any server.
-      Received measurements are kept only in this browser on this device (its local storage) and
+    <div class="row" style="justify-content:space-between; margin-bottom:8px">
+      <h2 style="margin:0">Where is the data?</h2>
+      <div class="tabs" id="modeTabs" style="margin:0">
+        <button data-m="local">Only in this browser</button>
+        <button data-m="server">On the hospital server</button>
+      </div>
+    </div>
+    <p class="note" id="localInfo" style="margin:0">In this mode the page has no server. A measurement gets here only
+      in a link, QR code or code that you bring yourself, and browsers never send the part of a link after <b>#</b>
+      to any server. Received measurements are kept only in this browser on this device (its local storage) and
       <b>Delete all data</b> below removes them. Try it: once the page is open, turn on airplane mode.
       Everything keeps working.</p>
+    <div id="serverInfo" hidden>
+      <div class="row" style="margin-bottom:6px">
+        <label>Ward (group code) <input id="groupIn" maxlength="24" placeholder="e.g. UT-0900" style="width:10em"
+          autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="note" style="margin:0">In this mode every received message is sent over the network to the course
+        server <code id="srvUrl"></code>, which checks it and answers. The server keeps only the values of accepted
+        measurements, for 24 hours, and then deletes them. Everyone with the same ward code sees the same list,
+        refreshed every 5 seconds.</p>
+    </div>
   </div>
 
   <div class="cols">
@@ -129,7 +145,7 @@
 
   <div class="card">
     <div class="row" style="justify-content:space-between; margin-bottom:8px">
-      <h2 style="margin:0">Patients on the ward</h2>
+      <h2 style="margin:0" id="wardTitle">Patients on the ward</h2>
       <button class="small" id="clearBtn">Delete all data</button>
     </div>
     <table>
@@ -143,6 +159,7 @@
 </main>
 
 <script src="messages.js"></script>
+<script src="nis-core.js"></script>
 <script>
 "use strict";
 (() => {
@@ -151,150 +168,38 @@
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } };
   const save = list => localStorage.setItem(KEY, JSON.stringify(list));
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const pad = (x, n = 2) => String(x).padStart(n, "0");
   let lastStoredRaw = null, lastRecord = null, convFmt = "fhir";
 
-  // ----- Reading the two formats into the same fields -----
+  // ----- Mode: only this browser, or the hospital server -----
+  const params = new URLSearchParams(location.search);
+  let mode = params.get("group") ? "server" : localStorage.getItem("nis-mode") || "local";
+  $("groupIn").value = params.get("group") || localStorage.getItem("nis-group") || "";
+  $("srvUrl").textContent = MI.server();
+  const group = () => $("groupIn").value.trim();
 
-  function parseFHIR(text) {
-    const p = { format: "FHIR (JSON)" };
-    let o;
-    try { o = JSON.parse(text); } catch (e) { p.syntaxError = "Not valid JSON: " + e.message; return p; }
-    p.type = o.resourceType;
-    p.typeOk = o.resourceType === "Observation";
-    p.id = (o.identifier && o.identifier[0] && o.identifier[0].value) || o.id || "";
-    p.patient = (o.subject && ((o.subject.identifier && o.subject.identifier.value) || o.subject.reference)) || "";
-    const coding = (o.code && o.code.coding) || [];
-    const c = coding.find(x => x.system === "http://loinc.org") || coding[0] || {};
-    p.codeOk = c.system === "http://loinc.org" && c.code === "8867-4";
-    p.codeText = c.code ? `${c.code} (${c.system || "no system"})` : "missing";
-    const q = o.valueQuantity || {};
-    p.value = q.value; p.valueIsNumber = typeof q.value === "number";
-    p.unit = q.code !== undefined ? q.code : q.unit; p.unitOk = q.system === "http://unitsofmeasure.org" && q.code === "/min";
-    p.time = o.effectiveDateTime || (o.effectivePeriod && o.effectivePeriod.start) || "";
-    p.timeHasTz = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(p.time) || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(p.time);
-    p.timeMs = p.timeHasTz ? Date.parse(p.time) : NaN;
-    p.tz = tzOf(p.time);
-    const sd = (o.component || []).find(x => x.code && (x.code.coding || []).some(k => k.code === "80404-7"));
-    p.sdnn = sd && sd.valueQuantity ? sd.valueQuantity.value : null;
-    const per = o.effectivePeriod;
-    p.dur = per && per.start && per.end ? Math.round((Date.parse(per.end) - Date.parse(per.start)) / 1000) : 0;
-    return p;
-  }
-  const tzOf = iso => { const m = /([+-])(\d{2}):(\d{2})$/.exec(iso); return m ? (m[1] === "-" ? -1 : 1) * (60 * +m[2] + +m[3]) : 0; };
-
-  function parseHL7(text) {
-    const p = { format: "HL7 v2" };
-    const segs = text.trim().split(/\r\n|\r|\n/).map(s => s.trim()).filter(Boolean);
-    const msh = segs.find(s => s.startsWith("MSH|"));
-    if (!msh) { p.syntaxError = "No MSH segment: this is not an HL7 v2 message."; return p; }
-    const F = s => s.split("|");
-    const m = F(msh);                    // MSH-n is m[n-1], because MSH-1 is the separator itself
-    p.sendApp = m[2] || ""; p.sendFac = m[3] || "";
-    p.type = m[8] || ""; p.typeOk = /^ORU\^R01/.test(p.type);
-    p.id = m[9] || "";
-    const pid = segs.find(s => s.startsWith("PID|"));
-    p.patient = pid ? (F(pid)[3] || "").split("^")[0] : "";
-    const obxs = segs.filter(s => s.startsWith("OBX|")).map(F);
-    const hr = obxs.find(f => (f[3] || "").split("^")[0] === "8867-4") || obxs[0] || [];
-    const code = (hr[3] || "").split("^");
-    p.codeOk = code[0] === "8867-4" && code[2] === "LN";
-    p.codeText = code[0] ? `${code[0]} (${code[2] || "no coding system"})` : "missing";
-    p.value = hr[5]; p.valueIsNumber = hr[2] === "NM" && /^[+-]?\d+(\.\d+)?$/.test(hr[5] || "");
-    const unit = (hr[6] || "").split("^");
-    p.unit = unit[0]; p.unitOk = unit[0] === "/min" && unit[2] === "UCUM";
-    p.time = hr[14] || "";
-    p.timeHasTz = /[+-]\d{4}$/.test(p.time);
-    const t = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\.\d+)?([+-]\d{4})?$/.exec(p.time);
-    if (t) {
-      p.tz = t[7] ? (t[7][0] === "-" ? -1 : 1) * (60 * +t[7].slice(1, 3) + +t[7].slice(3, 5)) : -new Date().getTimezoneOffset();
-      p.timeMs = Date.UTC(+t[1], +t[2] - 1, +t[3], +t[4], +t[5], +(t[6] || 0)) - p.tz * 60000;
-    } else p.timeMs = NaN;
-    const sd = obxs.find(f => (f[3] || "").split("^")[0] === "80404-7");
-    p.sdnn = sd ? Number(sd[5]) : null;
-    p.dur = 0;
-    return p;
-  }
-
-  // ----- The checks of a receiving system -----
-
-  function check(p, list) {
-    const C = [];
-    const add = (label, status, detail, hl7, fhir) => C.push({ label, status, detail, hl7, fhir });
-    if (p.syntaxError) { add("Readable message", "error", p.syntaxError, ["", "100", "Segment sequence error"], ["structure", p.syntaxError]); return C; }
-    add("Readable message", "ok", p.format);
-    add("Message type", p.typeOk ? "ok" : "error",
-        p.typeOk ? (p.format === "HL7 v2" ? "ORU^R01 (observation result)" : "Observation") : `"${p.type || "missing"}" is not an observation result`,
-        ["MSH^1^9", "200", "Unsupported message type"], ["not-supported", "Only Observation resources are accepted"]);
-    add("Message identifier", p.id ? "ok" : "warn", p.id ? p.id : "missing: a repeated message cannot be recognised");
-    add("Patient identifier", p.patient ? "ok" : "error",
-        p.patient ? p.patient : "missing: the measurement must not be assigned to anyone by name, it goes to manual processing",
-        ["PID^1^3", "101", "Required field missing"], ["required", "Observation.subject: patient identifier is missing"]);
-    add("Code of the measurement", p.codeOk ? "ok" : "error",
-        p.codeOk ? "LOINC 8867-4, heart rate" : `${p.codeText}: not LOINC 8867-4 (heart rate)`,
-        ["OBX^1^3", "103", "Table value not found"], ["code-invalid", "Observation.code: expected LOINC 8867-4"]);
-    add("Value is a number", p.valueIsNumber ? "ok" : "error",
-        p.valueIsNumber ? String(p.value) : `"${p.value === undefined ? "missing" : p.value}" is not a number`,
-        ["OBX^1^5", "102", "Data type error"], ["value", "Observation.valueQuantity.value must be a number"]);
-    add("Unit", p.unitOk ? "ok" : "error",
-        p.unitOk ? "/min (UCUM)" : `"${p.unit || "missing"}" is not the UCUM unit /min (beats per minute)`,
-        ["OBX^1^6", "103", "Table value not found"], ["code-invalid", "Observation.valueQuantity: expected UCUM /min"]);
-    const v = Number(p.value), plausible = p.valueIsNumber && v >= 20 && v <= 250;
-    if (p.valueIsNumber) add("Plausible value", plausible ? "ok" : "error",
-        plausible ? (v < 60 || v > 100 ? `${v} /min, outside 60 to 100, stored and flagged` : `${v} /min`)
-                  : `${v} /min is not possible for a human heart`,
-        ["OBX^1^5", "207", "Application internal error"], ["business-rule", `Heart rate ${v} /min is not plausible`]);
-    if (!p.time) add("Time of measurement", "error", "missing", ["OBX^1^14", "101", "Required field missing"], ["required", "Observation.effective is missing"]);
-    else if (p.format !== "HL7 v2" && !p.timeHasTz)
-      add("Time of measurement", "error", `${p.time}: a time without a time zone is not valid in FHIR`, null, ["invalid", "Observation.effective: dateTime with a time must have a time zone"]);
-    else if (p.format === "HL7 v2" && !p.timeHasTz)
-      add("Time of measurement", "warn", `${p.time}: no time zone, the NIS assumes its own local time`);
-    else if (!isFinite(p.timeMs)) add("Time of measurement", "error", `${p.time}: not a valid time`, ["OBX^1^14", "102", "Data type error"], ["invalid", "Observation.effective: invalid date"]);
-    else if (p.timeMs > Date.now() + 5 * 60000) add("Time of measurement", "error", `${p.time} is in the future`, ["OBX^1^14", "207", "Application internal error"], ["business-rule", "Time of measurement is in the future"]);
-    else add("Time of measurement", "ok", p.time);
-    if (p.id && list.some(x => x.id === p.id))
-      add("Not received before", "dup", `a message with identifier ${p.id} is already stored: not stored again, but confirmed as received`);
-    else if (p.id) add("Not received before", "ok", "new message");
-    return C;
-  }
-
-  // ----- The answer to the sender -----
-
-  function hl7Ts(d = new Date()) {
-    const tz = -d.getTimezoneOffset();
-    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}` +
-           `${tz >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(tz) / 60))}${pad(Math.abs(tz) % 60)}`;
-  }
-  function answer(p, checks, accepted, dup, storedN) {
-    const errors = checks.filter(c => c.status === "error");
-    if (p.format === "HL7 v2" || (p.syntaxError && /HL7|MSH/.test(p.syntaxError))) {
-      const ack = [`MSH|^~\\&|NIS|NEMOCNICA|${p.sendApp || ""}|${p.sendFac || ""}|${hl7Ts()}||ACK^R01^ACK|ACK${Date.now() % 100000}|P|2.5.1`,
-                   `MSA|${p.syntaxError ? "AR" : accepted ? "AA" : "AE"}|${p.id || ""}`];
-      errors.forEach(c => c.hl7 && ack.push(`ERR||${c.hl7[0]}|${c.hl7[1]}^${c.hl7[2]}^HL70357|E`));
-      const meaning = p.syntaxError ? "AR = rejected, the message could not be read"
-                    : accepted ? (dup ? "AA = accepted (already stored before, not stored again)" : "AA = accepted and stored")
-                    : "AE = error, the message was not stored";
-      return ack.join("\n") + "\n\n(" + meaning + ")";
-    }
-    if (accepted) return dup ? "HTTP/1.1 200 OK\n\n(already stored before, the same identifier: not created again)"
-                             : `HTTP/1.1 201 Created\nLocation: Observation/${storedN}/_history/1`;
-    const oo = { resourceType: "OperationOutcome",
-                 issue: errors.map(c => ({ severity: "error", code: c.fhir ? c.fhir[0] : "invalid", diagnostics: c.fhir ? c.fhir[1] : c.detail })) };
-    return "HTTP/1.1 400 Bad Request\nContent-Type: application/fhir+json\n\n" + JSON.stringify(oo, null, 2);
+  function setMode(m) {
+    mode = m;
+    localStorage.setItem("nis-mode", m);
+    document.querySelectorAll("#modeTabs button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+    $("localInfo").hidden = m !== "local";
+    $("serverInfo").hidden = m !== "server";
+    $("clearBtn").textContent = m === "local" ? "Delete all data" : "Delete a patient";
+    $("result").hidden = true;
+    refreshWard();
   }
 
   // ----- Receiving -----
 
-  function receive(text, via) {
-    text = text.trim();
-    if (!text) return;
-    const list = load();
-    const p = text.startsWith("MSH|") || /^MSH\|/m.test(text) ? parseHL7(text)
-            : text.startsWith("{") ? parseFHIR(text)
-            : { format: "unknown", syntaxError: "Neither FHIR JSON (starts with {) nor HL7 v2 (starts with MSH|)." };
-    const checks = check(p, list);
-    const errors = checks.some(c => c.status === "error"), dup = checks.some(c => c.status === "dup");
-    const accepted = !errors;
+  function record(p, n) {
+    return { id: p.id || ("NIS-" + n), patient: p.patient, bpm: Number(p.value),
+             sdnn: p.sdnn === null ? 0 : Math.round(p.sdnn), start: p.timeMs, dur: p.dur || 0, tz: p.tz || 0 };
+  }
+
+  // Only in this browser: the checks run here and the measurement goes to local storage
+  function receiveLocal(text, via) {
+    const list = load(), p = NIS.parse(text);
+    const checks = NIS.check(p, !!p.id && list.some(x => x.id === p.id));
+    const accepted = !checks.some(c => c.status === "error"), dup = checks.some(c => c.status === "dup");
     let storedN = null;
     if (accepted && !dup) {
       storedN = list.length ? Math.max(...list.map(x => x.n)) + 1 : 1;
@@ -303,25 +208,47 @@
       save(list);
       lastStoredRaw = text;
     }
-    lastRecord = accepted ? { id: p.id || ("NIS-" + storedN), patient: p.patient, bpm: Number(p.value),
-                              sdnn: p.sdnn === null ? 0 : Math.round(p.sdnn), start: p.timeMs, dur: p.dur || 0, tz: p.tz || 0 } : null;
-    show(p, checks, accepted, dup, storedN, text, via);
-    renderWard();
+    lastRecord = accepted ? record(p, storedN) : null;
+    show(p.format, checks, accepted, dup, NIS.answerText(p, checks, accepted, dup, storedN), text, via);
   }
 
-  function show(p, checks, accepted, dup, storedN, text, via) {
+  // On the hospital server: the message goes over the network, the server checks it and answers
+  async function receiveServer(text, via) {
+    if (!MI.validGroup(group())) { alert("Fill in the ward code first (letters, digits, - or _)."); $("groupIn").focus(); return; }
+    localStorage.setItem("nis-group", group());
+    const p = NIS.parse(text);
+    try {
+      const r = await MI.send(text, group(), via);
+      if (r.accepted && !r.dup) lastStoredRaw = text;
+      lastRecord = r.accepted ? record(p, 0) : null;
+      show(p.format, r.checks, r.accepted, r.dup, r.request + "\n\n" + r.answer, text, via + ", sent to the hospital server");
+    } catch (e) {
+      lastRecord = null;
+      show(p.format, [], false, false, "No answer: " + e.message, text, via);
+      $("verdict").textContent = "The hospital server cannot be reached";
+    }
+  }
+
+  async function receive(text, via) {
+    text = text.trim();
+    if (!text) return;
+    if (mode === "server") await receiveServer(text, via); else receiveLocal(text, via);
+    refreshWard();
+  }
+
+  function show(format, checks, accepted, dup, answer, text, via) {
     $("result").hidden = false;
-    const v = $("verdict");
+    const v = $("verdict"), patient = (lastRecord && lastRecord.patient) || "";
     v.className = "verdict " + (!accepted ? "bad" : dup ? "dup" : "ok");
     v.textContent = !accepted ? "Rejected: the message was not stored"
                   : dup ? "Accepted, but received before: not stored again"
-                  : `Accepted and stored for patient ${p.patient}`;
-    $("via").textContent = `Received ${via} as ${p.format}.`;
+                  : `Accepted and stored for patient ${patient}`;
+    $("via").textContent = `Received ${via} as ${format}.`;
     $("rawMsg").textContent = text.replace(/\r/g, "\n");
     const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
     $("checks").innerHTML = checks.map(c =>
-      `<tr><td class="st s-${c.status}">${sym[c.status]}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("");
-    $("answer").textContent = answer(p, checks, accepted, dup, storedN);
+      `<tr><td class="st s-${esc(c.status)}">${sym[c.status] || "?"}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("");
+    $("answer").textContent = answer;
     $("convBox").hidden = !lastRecord || !isFinite(lastRecord.start);
     if (!$("convBox").hidden) showConv(convFmt);
     $("result").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -333,17 +260,36 @@
     $("convMsg").textContent = fmt === "fhir" ? MI.buildFHIR(lastRecord, true) : MI.buildHL7(lastRecord).replace(/\r/g, "\n");
   }
 
-  function renderWard() {
-    const list = load().slice().sort((a, b) => b.timeMs - a.timeMs);
-    $("wardEmpty").hidden = list.length > 0;
+  // ----- The ward -----
+
+  function renderWard(list, note) {
+    list = list.slice().sort((a, b) => b.received - a.received);
+    $("wardEmpty").hidden = list.length > 0 && !note;
+    $("wardEmpty").textContent = note || "No measurements yet.";
     $("ward").innerHTML = list.map(x => {
       const out = x.bpm < 60 || x.bpm > 100;
       const t = isFinite(x.timeMs) ? new Date(x.timeMs).toLocaleString() : "?";
-      return `<tr><td>${esc(x.patient)}</td><td class="${out ? "bpm-out" : ""}">${x.bpm} /min</td>` +
+      return `<tr><td>${esc(x.patient)}</td><td class="${out ? "bpm-out" : ""}">${esc(x.bpm)} /min</td>` +
              `<td>${x.sdnn === null || x.sdnn === undefined ? "–" : Math.round(x.sdnn) + " ms"}</td><td>${esc(t)}</td>` +
              `<td>${esc(x.format)}, ${esc(x.via)}</td></tr>`;
     }).join("");
   }
+  let wardBusy = false;
+  async function refreshWard() {
+    if (mode === "local") { $("wardTitle").textContent = "Patients on the ward (this browser)"; renderWard(load()); return; }
+    const g = group();
+    $("wardTitle").textContent = `Patients on the ward ${g || "?"} (hospital server)`;
+    if (!MI.validGroup(g)) { renderWard([], "Fill in the ward code above."); return; }
+    if (wardBusy) return;
+    wardBusy = true;
+    try {
+      const r = await fetch(`${MI.server()}/ward?group=${encodeURIComponent(g)}`);
+      const d = await r.json();
+      if (mode === "server" && g === group()) renderWard(d.measurements || [], r.ok ? "" : "Server: " + JSON.stringify(d));
+    } catch (e) { renderWard([], "The hospital server cannot be reached: " + e.message); }
+    finally { wardBusy = false; }
+  }
+  setInterval(() => { if (mode === "server" && !document.hidden) refreshWard(); }, 5000);
 
   // ----- Inputs -----
 
@@ -353,7 +299,7 @@
       const m = MI.decodeCode($("codeIn").value);
       m.patient = $("codePatient").value.trim();
       localStorage.setItem("nis-last-patient", m.patient);
-      receive($("codeFmt").value === "fhir" ? MI.buildFHIR(m) : MI.buildHL7(m), "with a transfer code");
+      receive($("codeFmt").value === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), "with a transfer code");
     } catch (e) { $("codeErr").textContent = e.message; $("codeErr").hidden = false; }
   };
   $("codePatient").value = localStorage.getItem("nis-last-patient") || "";
@@ -378,19 +324,32 @@
   }
   document.querySelectorAll("#examples button").forEach(b => b.onclick = () => { $("pasteIn").value = example(b.dataset.ex); });
   document.querySelectorAll("#convTabs button").forEach(b => b.onclick = () => showConv(b.dataset.c));
-  $("clearBtn").onclick = () => {
-    if (!confirm("Delete all measurements stored in this browser?")) return;
-    localStorage.removeItem(KEY); renderWard(); $("result").hidden = true;
+  document.querySelectorAll("#modeTabs button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+  $("groupIn").onchange = () => { localStorage.setItem("nis-group", group()); refreshWard(); };
+  $("clearBtn").onclick = async () => {
+    if (mode === "local") {
+      if (!confirm("Delete all measurements stored in this browser?")) return;
+      localStorage.removeItem(KEY); refreshWard(); $("result").hidden = true;
+      return;
+    }
+    const patient = prompt(`Delete all measurements of which patient on the ward ${group()}?`, localStorage.getItem("nis-last-patient") || "");
+    if (!patient) return;
+    try {
+      const r = await fetch(`${MI.server()}/ward?group=${encodeURIComponent(group())}&patient=${encodeURIComponent(patient.trim())}`, { method: "DELETE" });
+      const d = await r.json();
+      alert(r.ok ? `Deleted ${d.deleted} measurement(s) of ${patient}.` : "Server: " + JSON.stringify(d));
+    } catch (e) { alert("The hospital server cannot be reached: " + e.message); }
+    refreshWard();
   };
 
-  renderWard();
+  setMode(mode);
   // A link from Camera Pulse or a QR code: the message is in the part after "#"
   if (location.hash.startsWith("#m=")) {
     MI.decodeLink(location.hash)
       .then(text => receive(text, "in a link"))
       .catch(e => { $("result").hidden = false; $("verdict").className = "verdict bad";
                     $("verdict").textContent = "The link is damaged: " + e.message; })
-      .finally(() => history.replaceState(null, "", location.pathname));   // a reload must not receive it again
+      .finally(() => history.replaceState(null, "", location.pathname + location.search));   // a reload must not receive it again
   }
 })();
 </script>

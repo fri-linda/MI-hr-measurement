@@ -110,7 +110,38 @@ const MI = (() => {
   }
   const idFromCode = code => "CP-" + code.replace(/-/g, "");
 
-  return { buildFHIR, buildHL7, encodeLink, decodeLink, encodeCode, decodeCode, idFromCode, isoTime, hl7Time };
+  // ----- The hospital server (server/worker.js) -----
+  // ?server=URL in the address of a page switches to another server (e.g. http://localhost:8787 for testing)
+  const SERVER = "https://mi-nis.mi-nis-server.workers.dev";
+  function server() {
+    if (typeof location === "undefined") return SERVER;
+    const q = new URLSearchParams(location.search).get("server");
+    return (q || SERVER).replace(/\/+$/, "");
+  }
+  const validGroup = g => /^[A-Za-z0-9_-]{1,24}$/.test(g);
+
+  // POST the message to the server. Returns the HTTP answer and the server's checks.
+  async function send(text, group, via) {
+    const hl7 = /^\s*MSH\|/.test(text);
+    const url = `${server()}/${hl7 ? "hl7" : "fhir/Observation"}?group=${encodeURIComponent(group)}`;
+    const type = hl7 ? "x-application/hl7-v2+er7" : "application/fhir+json";
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": type, "X-NIS-Via": via }, body: text.replace(/\n/g, hl7 ? "\r" : "\n") });
+    const body = await r.text();
+    let checks = [];
+    try { checks = JSON.parse(decodeURIComponent(r.headers.get("X-NIS-Checks") || "[]")); } catch (e) { /* not from our server */ }
+    const reason = { 200: "OK", 201: "Created", 400: "Bad Request", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error" };
+    const head = [`HTTP/1.1 ${r.status} ${r.statusText || reason[r.status] || ""}`.trim(), `Content-Type: ${r.headers.get("Content-Type") || ""}`];
+    if (r.headers.get("Location")) head.push(`Location: ${r.headers.get("Location")}`);
+    const ackCode = (/^MSA\|(\w+)/m.exec(body.replace(/\r/g, "\n")) || [])[1];
+    const accepted = hl7 ? ackCode === "AA" : r.status === 200 || r.status === 201;
+    const dup = checks.some(c => c.status === "dup");
+    return { url, status: r.status, accepted, dup, checks, ackCode,
+             request: `POST ${url}\nContent-Type: ${type}`,
+             answer: head.join("\n") + "\n\n" + body.replace(/\r/g, "\n") };
+  }
+
+  return { buildFHIR, buildHL7, encodeLink, decodeLink, encodeCode, decodeCode, idFromCode, isoTime, hl7Time,
+           server, validGroup, send };
 })();
 
 if (typeof module !== "undefined") module.exports = MI;

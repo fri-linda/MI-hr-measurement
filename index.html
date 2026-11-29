@@ -58,6 +58,9 @@
   .sendrow button { flex: 1 1 auto; }
   input.pid { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
               color: var(--text); padding: 8px 10px; width: 11em; }
+  .sendh { font-size: .92rem; margin: 16px 0 6px; }
+  .verdict { font-weight: 700; margin: 10px 0 6px; }
+  .verdict.ok { color: var(--ok); } .verdict.bad { color: var(--accent); } .verdict.dup { color: var(--warn); }
   #qr { display: block; margin: 10px auto 4px; image-rendering: pixelated; background: #fff; border-radius: 8px; }
   .how { font-size: .9rem; line-height: 1.5; }
   .how h3 { font-size: .92rem; margin: 14px 0 4px; }
@@ -137,6 +140,21 @@
       <button data-f="fhir" class="on">as FHIR</button>
       <button data-f="hl7">as HL7 v2</button>
     </div>
+    <h3 class="sendh">Over the network, to the hospital server</h3>
+    <label>Ward (group code from the teacher)
+      <input class="pid" id="groupId" maxlength="24" autocomplete="off" spellcheck="false" placeholder="e.g. UT-0900"></label>
+    <div class="sendrow">
+      <button class="primary" id="serverBtn">Send to the hospital server</button>
+    </div>
+    <div id="serverRes" hidden>
+      <p class="verdict" id="serverVerdict"></p>
+      <pre id="serverAnswer"></pre>
+      <p class="note" style="margin:0"><a id="wardLink" href="nis.html" target="_blank">Open the ward in the hospital system</a></p>
+    </div>
+    <p class="note" style="margin:6px 0 0">This really uploads the message (the values, not the video) to the
+      course server. It is kept there for 24 hours and then deleted.</p>
+
+    <h3 class="sendh">Without a server</h3>
     <div class="plotlabel">Transfer code: on a computer open the hospital system and type it there,
       together with the patient ID</div>
     <div class="tcode" id="tcode"></div>
@@ -149,7 +167,7 @@
     <p class="note" id="qrNote" hidden style="text-align:center; margin:0">Scan with the camera app of another phone:
       the hospital system opens there with this measurement.</p>
     <p class="note" style="margin:8px 0 0">Hospital system: <a id="nisLink" href="nis.html">nis.html</a> on this site.
-      Nothing is uploaded: the link carries the message after <b>#</b>, which browsers never send to a server,
+      Here nothing is uploaded: the link carries the message after <b>#</b>, which browsers never send to a server,
       and the code is typed by hand.</p>
   </div>
 
@@ -711,6 +729,29 @@ if (typeof document !== "undefined") (() => {
     document.querySelectorAll("#sendFmt button").forEach(x => x.classList.toggle("on", x === b));
     updateSend();
   });
+  // Over the network to the hospital server (server/worker.js)
+  const params = new URLSearchParams(location.search);
+  $("groupId").value = params.get("group") || localStorage.getItem("nis-group") || "";
+  const wardHref = g => "nis.html?" + new URLSearchParams({ group: g, ...(params.get("server") ? { server: params.get("server") } : {}) });
+  $("serverBtn").onclick = async () => {
+    const g = $("groupId").value.trim();
+    $("serverRes").hidden = false;
+    const v = $("serverVerdict");
+    if (!MI.validGroup(g)) { v.className = "verdict bad"; v.textContent = "Fill in the ward code (letters, digits, - or _)."; $("serverAnswer").textContent = ""; return; }
+    localStorage.setItem("nis-group", g);
+    const m = measurement();
+    $("serverBtn").disabled = true; v.className = "verdict"; v.textContent = "Sending…"; $("serverAnswer").textContent = "";
+    try {
+      const r = await MI.send(sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), g, "from Camera Pulse");
+      v.className = "verdict " + (!r.accepted ? "bad" : r.dup ? "dup" : "ok");
+      v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : `Stored on the ward ${g}`;
+      $("serverAnswer").textContent = r.request + "\n\n" + r.answer;
+      $("wardLink").href = wardHref(g);
+    } catch (e) {
+      v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;
+    } finally { $("serverBtn").disabled = false; }
+  };
+
   $("openNis").onclick = () => window.open(link, "_blank");
   $("shareBtn").onclick = async () => {
     if (navigator.share) {

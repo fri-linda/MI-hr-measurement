@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Camera Pulse – heart rate from a video</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 <style>
   ol { margin: 0; padding-left: 20px; font-size: .92rem; }
   ol li { margin: 5px 0; }
@@ -176,8 +176,8 @@
     For teaching purposes only (Medical Informatics, FRI UNIZA). Not a medical device.</footer>
 </main>
 
-<script src="messages.js?v=12"></script>
-<script src="login.js?v=12"></script>
+<script src="messages.js?v=13"></script>
+<script src="login.js?v=13"></script>
 
 <script>
 "use strict";
@@ -371,7 +371,8 @@ if (typeof document !== "undefined") (() => {
   async function readVideo(blob, fromFile, rate = 1) {
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto";
-    v.style.cssText = "position:fixed;left:0;top:0;width:4px;height:4px;opacity:0;pointer-events:none";
+    // nearly invisible but not hidden: some browsers stop handing over frames of a video they consider invisible
+    v.style.cssText = "position:fixed;left:0;bottom:0;width:16px;height:16px;opacity:0.01;pointer-events:none;z-index:-1";
     document.body.appendChild(v);
     const url = URL.createObjectURL(blob);
     v.src = url;
@@ -426,9 +427,14 @@ if (typeof document !== "undefined") (() => {
         v.play().catch(reject);
       });
       const span = out.t.length ? out.t[out.t.length - 1] : 0;
+      // the video played to the end, but frames came only from a part of it: the browser stopped
+      // handing them over (a busy or power-saving phone)
+      const lastFrame = out.t.length ? out.t[out.t.length - 1] + start : 0;
+      const stalled = start !== null && out.t.length > 0 && isFinite(v.duration) && v.duration > 3 &&
+                      lastFrame < Math.min(v.duration, start + maxDur) - 2;
       // play again more slowly only if frames were really skipped during playback; a video
       // that itself has few frames would not get better
-      if (!evalCancel && span > 0 && out.frames / span < 15 && out.dropped > 0.3 * (out.frames + out.dropped) && rate > 0.25) {
+      if (!evalCancel && rate > 0.25 && (stalled || (span > 0 && out.frames / span < 15 && out.dropped > 0.3 * (out.frames + out.dropped)))) {
         v.remove(); URL.revokeObjectURL(url);
         return readVideo(blob, fromFile, rate / 2);
       }

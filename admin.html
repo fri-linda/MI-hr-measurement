@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hospital server – accounts (teacher)</title>
+<link rel="icon" href="data:,">
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #667085; --accent: #1f6feb; --bad: #d92d20;
+          --line: #e4e7ec; --code: #f2f4f7; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.3rem; margin: 4px 0 12px; } h2 { font-size: 1rem; margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input, button, select { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 8px 12px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.small { padding: 4px 9px; font-size: .82rem; }
+  label { font-size: .85rem; color: var(--muted); }
+  .note { font-size: .82rem; color: var(--muted); }
+  .err { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  th, td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  .slips { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  .slip { border: 1px dashed #98a2b3; padding: 12px 14px; display: flex; gap: 12px; align-items: center; break-inside: avoid; background: #fff; color: #000; }
+  .slip canvas { flex: 0 0 auto; }
+  .slip .who { font-size: 1.05rem; font-weight: 700; }
+  .slip .key { font-family: ui-monospace, Consolas, monospace; font-size: 1.15rem; font-weight: 700; letter-spacing: .05em; margin: 4px 0; }
+  .slip .small { font-size: .72rem; line-height: 1.35; color: #333; }
+  [hidden] { display: none !important; }
+  @media print {
+    body { background: #fff; } main { max-width: none; padding: 0; }
+    .noprint { display: none !important; }
+    .card.slipcard { border: 0; padding: 0; margin: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="noprint">Hospital server: student accounts</h1>
+
+  <div class="card noprint" id="loginCard">
+    <h2>Teacher key</h2>
+    <div class="row">
+      <input id="tkey" type="password" placeholder="teacher key" autocomplete="off" style="width:22em">
+      <button class="primary" id="loginBtn">Log in</button>
+    </div>
+    <p class="note">The key is kept only in this browser tab (session storage) and sent to the server as a bearer token.</p>
+    <p class="err" id="loginErr" hidden></p>
+  </div>
+
+  <div id="app" hidden>
+    <div class="card noprint">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Generate accounts</h2>
+        <button class="small" id="logoutBtn">Log out</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label>Group <input id="newGroup" placeholder="UT-0900" maxlength="24" style="width:9em"></label>
+        <label>Number of accounts <input id="newCount" type="number" min="1" max="60" value="25" style="width:6em"></label>
+        <button class="primary" id="createBtn">Generate</button>
+      </div>
+      <p class="note">Each account gets a pseudonym and an access code. The server keeps only a hash of the code,
+        so <b>print or download the slips right away</b>: later a code can only be replaced by a new one.
+        Accounts end on 14. 2. 2027, measurements are deleted 7 days after they arrive.</p>
+      <p class="err" id="createErr" hidden></p>
+    </div>
+
+    <div class="card slipcard" id="slipCard" hidden>
+      <div class="row noprint" style="justify-content:space-between; margin-bottom:10px">
+        <h2 style="margin:0" id="slipTitle">Slips</h2>
+        <div class="row">
+          <button class="primary" onclick="print()">Print slips</button>
+          <button id="csvBtn">Download CSV</button>
+          <button id="hideSlips">Close</button>
+        </div>
+      </div>
+      <div class="slips" id="slips"></div>
+    </div>
+
+    <div class="card noprint">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px">
+        <h2 style="margin:0">Accounts</h2>
+        <div class="row">
+          <label>Group <select id="groupSel"></select></label>
+          <button class="small" id="refreshBtn">Refresh</button>
+          <button class="small" id="delGroupBtn">Delete this group</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Patient</th><th>Group</th><th>Measurements (7 days)</th><th>Last received</th><th></th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+      <p class="note" id="accEmpty">No accounts.</p>
+      <p class="note">The ward of a group in the hospital system: log in there with the teacher key.
+        <a id="nisLink" href="nis.html" target="_blank">Open the hospital system</a></p>
+    </div>
+  </div>
+</main>
+
+<script src="messages.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script>
+"use strict";
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const serverParam = new URLSearchParams(location.search).get("server");
+  const withServer = page => page + (serverParam ? "?server=" + encodeURIComponent(serverParam) : "");
+  let key = sessionStorage.getItem("nis-teacher") || "", lastSlips = [];
+  $("nisLink").href = withServer("nis.html");
+
+  async function login() {
+    const r = await MI.api("/me", { key });
+    if (!r.ok || !r.data.teacher) {
+      $("loginErr").textContent = r.ok ? "This is a student access code, not the teacher key." : r.error;
+      $("loginErr").hidden = false; return;
+    }
+    sessionStorage.setItem("nis-teacher", key);
+    $("loginCard").hidden = true; $("app").hidden = false;
+    fillGroups(r.data.groups);
+    loadAccounts();
+  }
+  function fillGroups(groups, select) {
+    const cur = select || $("groupSel").value;
+    $("groupSel").innerHTML = `<option value="">all groups</option>` +
+      groups.map(g => `<option value="${esc(g.group)}">${esc(g.group)} (${g.accounts})</option>`).join("");
+    if ([...$("groupSel").options].some(o => o.value === cur)) $("groupSel").value = cur;
+  }
+  async function loadAccounts() {
+    const g = $("groupSel").value;
+    const r = await MI.api("/admin/accounts" + (g ? "?group=" + encodeURIComponent(g) : ""), { key });
+    const list = r.ok ? r.data.accounts : [];
+    $("accEmpty").hidden = list.length > 0;
+    $("accounts").innerHTML = list.map(a => `<tr><td>${esc(a.patient)}</td><td>${esc(a.group)}</td><td>${a.measurements}</td>` +
+      `<td>${a.lastReceived ? esc(new Date(a.lastReceived).toLocaleString()) : "–"}</td>` +
+      `<td><button class="small" data-reset="${esc(a.patient)}">New code</button> <button class="small" data-del="${esc(a.patient)}">Delete</button></td></tr>`).join("");
+  }
+
+  // ----- Slips -----
+  function slipLink(k) {   // the access code travels after "#", so it is never sent to GitHub
+    return new URL(withServer("index.html"), location.href).href + "#key=" + encodeURIComponent(k);
+  }
+  function qrCanvas(text) {
+    const q = qrcode(0, "M"); q.addData(text, "Byte"); q.make();
+    const n = q.getModuleCount(), cell = 3, quiet = 2, c = document.createElement("canvas");
+    c.width = c.height = (n + 2 * quiet) * cell;
+    const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = "#000";
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) ctx.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell);
+    return c;
+  }
+  function showSlips(accounts, title) {
+    lastSlips = accounts;
+    const base = new URL(".", location.href).href;
+    $("slipTitle").textContent = title;
+    $("slips").innerHTML = "";
+    for (const a of accounts) {
+      const d = document.createElement("div");
+      d.className = "slip";
+      d.appendChild(qrCanvas(slipLink(a.key)));
+      const t = document.createElement("div");
+      t.innerHTML = `<div class="small">Medical Informatics, hospital system account, group ${esc(a.group)}</div>` +
+        `<div class="who">Patient: ${esc(a.patient)}</div><div class="key">${esc(a.key)}</div>` +
+        `<div class="small">Scan with the phone camera: Camera Pulse opens logged in.<br>` +
+        `On a computer: ${esc(base)}nis.html, log in with the code.<br>` +
+        `Keep the code to yourself. Valid until 14. 2. 2027.</div>`;
+      d.appendChild(t);
+      $("slips").appendChild(d);
+    }
+    $("slipCard").hidden = false;
+    $("slipCard").scrollIntoView({ behavior: "smooth" });
+  }
+
+  // ----- Actions -----
+  $("loginBtn").onclick = () => { key = $("tkey").value.trim(); login(); };
+  $("tkey").onkeydown = e => { if (e.key === "Enter") $("loginBtn").click(); };
+  $("logoutBtn").onclick = () => { sessionStorage.removeItem("nis-teacher"); location.reload(); };
+  $("createBtn").onclick = async () => {
+    $("createErr").hidden = true;
+    const group = $("newGroup").value.trim(), count = Number($("newCount").value);
+    $("createBtn").disabled = true;
+    const r = await MI.api("/admin/accounts", { method: "POST", key, body: { group, count } });
+    $("createBtn").disabled = false;
+    if (!r.ok) { $("createErr").textContent = r.error; $("createErr").hidden = false; return; }
+    showSlips(r.data.accounts, `${r.data.accounts.length} new accounts, group ${group}`);
+    const me = await MI.api("/me", { key }); fillGroups(me.data.groups, group); loadAccounts();
+  };
+  $("groupSel").onchange = loadAccounts;
+  $("refreshBtn").onclick = loadAccounts;
+  $("hideSlips").onclick = () => { $("slipCard").hidden = true; };
+  $("csvBtn").onclick = () => {
+    const csv = "group,patient,access_code\n" + lastSlips.map(a => `${a.group},${a.patient},${a.key}`).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "nis-accounts.csv"; a.click();
+  };
+  $("accounts").onclick = async e => {
+    const reset = e.target.dataset.reset, del = e.target.dataset.del;
+    if (reset) {
+      if (!confirm(`Give ${reset} a new access code? The old one stops working.`)) return;
+      const r = await MI.api(`/admin/accounts/${encodeURIComponent(reset)}/key`, { method: "POST", key });
+      const group = $("accounts").querySelector(`[data-reset="${CSS.escape(reset)}"]`).closest("tr").cells[1].textContent;
+      if (r.ok) showSlips([{ ...r.data, group }], `New code for ${reset}`); else alert(r.error);
+    }
+    if (del) {
+      if (!confirm(`Delete the account ${del} with all its measurements?`)) return;
+      const r = await MI.api(`/admin/accounts/${encodeURIComponent(del)}`, { method: "DELETE", key });
+      if (!r.ok) alert(r.error);
+      loadAccounts();
+    }
+  };
+  $("delGroupBtn").onclick = async () => {
+    const g = $("groupSel").value;
+    if (!g) { alert("Choose a group first."); return; }
+    if (!confirm(`Delete all accounts of the group ${g} with all their measurements?`)) return;
+    const r = await MI.api("/admin/accounts?group=" + encodeURIComponent(g), { method: "DELETE", key });
+    alert(r.ok ? `Deleted ${r.data.deleted} accounts.` : r.error);
+    const me = await MI.api("/me", { key }); fillGroups(me.data.groups, ""); loadAccounts();
+  };
+
+  if (key) login();
+})();
+</script>
+</body>
+</html>

@@ -35,6 +35,7 @@ const NIS = (() => {
     p.sdnn = sd && sd.valueQuantity && typeof sd.valueQuantity.value === "number" ? sd.valueQuantity.value : null;
     const per = o.effectivePeriod;
     p.dur = per && per.start && per.end ? Math.round((Date.parse(per.end) - Date.parse(per.start)) / 1000) || 0 : 0;
+    p.note = (o.note || []).map(n => n && n.text).filter(Boolean).join(" ");
     return p;
   }
 
@@ -68,6 +69,7 @@ const NIS = (() => {
     const sd = obxs.find(f => (f[3] || "").split("^")[0] === "80404-7");
     p.sdnn = sd && /^[+-]?\d+(\.\d+)?$/.test(sd[5] || "") ? Number(sd[5]) : null;
     p.dur = 0;
+    p.note = segs.filter(s => s.startsWith("NTE|")).map(s => F(s)[3] || "").join(" ");
     return p;
   }
 

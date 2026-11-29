@@ -51,13 +51,25 @@
   .tabs button { padding: 6px 10px; font-size: .82rem; }
   .tabs button.on { background: var(--accent-soft); border-color: var(--accent); }
   .err { color: var(--bad); font-size: .9rem; margin: 8px 0 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 1.2rem; } .stat span { font-size: .75rem; color: var(--muted); }
+  .chartwrap { position: relative; }
+  canvas#chart { width: 100%; height: 260px; display: block; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: var(--muted); margin: 4px 0 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+         padding: 6px 8px; font-size: .78rem; box-shadow: 0 2px 8px rgba(0,0,0,.12); white-space: nowrap; }
+  .compare { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: .9rem; margin: 12px 0; }
+  .compare p { margin: 4px 0; }
+  .x { color: var(--muted); cursor: pointer; border: 0; background: none; padding: 0 4px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>Hospital system (NIS)</h1>
-  <p class="sub">Receives heart rate measurements from <a href="index.html">Camera Pulse</a> or another device
+  <p class="sub">Receives heart rate measurements from <a href="index.html" id="pulseLink">Camera Pulse</a> or another device
     as FHIR or HL7 v2 messages, checks them like a real hospital system and answers the sender.</p>
 
   <div class="card privacy">
@@ -74,14 +86,20 @@
       <b>Delete all data</b> below removes them. Try it: once the page is open, turn on airplane mode.
       Everything keeps working.</p>
     <div id="serverInfo" hidden>
-      <div class="row" style="margin-bottom:6px">
-        <label>Ward (group code) <input id="groupIn" maxlength="24" placeholder="e.g. UT-0900" style="width:10em"
-          autocomplete="off" spellcheck="false"></label>
+      <div id="loginForm">
+        <div class="row" style="margin-bottom:6px">
+          <input class="code" id="keyIn" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:15em">
+          <button class="primary" id="loginBtn">Log in</button>
+        </div>
+        <p class="note" style="margin:0">Log in with the access code from your slip.</p>
+        <p class="err" id="loginErr" hidden></p>
       </div>
-      <p class="note" style="margin:0">In this mode every received message is sent over the network to the course
-        server <code id="srvUrl"></code>, which checks it and answers. The server keeps only the values of accepted
-        measurements, for 24 hours, and then deletes them. Everyone with the same ward code sees the same list,
-        refreshed every 5 seconds.</p>
+      <div id="loggedIn" hidden>
+        <p style="margin:0 0 6px">Logged in as <b id="whoAmI"></b> <button class="small" id="logoutBtn">Log out</button></p>
+      </div>
+      <p class="note" style="margin:6px 0 0">In this mode every received message is sent over the network to the course
+        server <code id="srvUrl"></code> with your access code. The server keeps only the values of accepted
+        measurements, for 7 days. Only you, the teacher and the classmates you allow below can see them.</p>
     </div>
   </div>
 
@@ -143,9 +161,10 @@
     </div>
   </div>
 
-  <div class="card">
+  <!-- Only in this browser -->
+  <div class="card" id="localWard">
     <div class="row" style="justify-content:space-between; margin-bottom:8px">
-      <h2 style="margin:0" id="wardTitle">Patients on the ward</h2>
+      <h2 style="margin:0">Patients on the ward (this browser)</h2>
       <button class="small" id="clearBtn">Delete all data</button>
     </div>
     <table>
@@ -155,203 +174,57 @@
     <p class="note" id="wardEmpty" style="margin:8px 0 0">No measurements yet.</p>
   </div>
 
+  <!-- On the hospital server, logged in -->
+  <div class="card" id="record" hidden>
+    <div class="row" style="justify-content:space-between; margin-bottom:4px">
+      <h2 style="margin:0" id="recordTitle">Patient record</h2>
+      <div class="row">
+        <label id="groupPick" hidden>Group <select id="groupSel"></select></label>
+        <label>Patient <select id="patientSel"></select></label>
+      </div>
+    </div>
+    <p class="note" id="recordNote" style="margin:0"></p>
+    <div id="recordBody" hidden>
+      <div class="stats" id="stats"></div>
+      <div class="legend" id="legend"></div>
+      <div class="chartwrap">
+        <canvas id="chart" role="img" aria-label="Heart rate over time; the same values are in the table below"></canvas>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+      <div class="compare" id="compare"></div>
+      <h3>Measurements</h3>
+      <table>
+        <thead><tr><th>Measured</th><th>Situation</th><th>Heart rate</th><th>SDNN</th><th>Received as</th><th></th></tr></thead>
+        <tbody id="mtable"></tbody>
+      </table>
+      <div class="row" style="margin-top:10px">
+        <button class="small" id="csvBtn">Download CSV</button>
+        <button class="small" id="fhirBtn">Download FHIR Bundle</button>
+        <span class="note">The right to a copy of your own data (GDPR, data portability).</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="sharing" hidden>
+    <h2>Share my measurements (optional)</h2>
+    <p class="note" style="margin:0 0 8px">A classmate you add here sees your measurements in their hospital system
+      until you take it back. This is your consent as a patient.</p>
+    <div class="row">
+      <input id="shareIn" placeholder="classmate's patient ID, e.g. liska-12" style="width:16em" autocomplete="off" spellcheck="false">
+      <button class="primary" id="shareBtn">Share</button>
+    </div>
+    <p class="err" id="shareErr" hidden></p>
+    <h3>They can see my measurements</h3>
+    <div id="sharedWith" class="note"></div>
+    <h3>I can see their measurements</h3>
+    <div id="sharedWithMe" class="note"></div>
+  </div>
+
   <p class="note">For teaching purposes only (Medical Informatics, FRI UNIZA).</p>
 </main>
 
 <script src="messages.js"></script>
 <script src="nis-core.js"></script>
-<script>
-"use strict";
-(() => {
-  const $ = id => document.getElementById(id);
-  const KEY = "nis-measurements";
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } };
-  const save = list => localStorage.setItem(KEY, JSON.stringify(list));
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  let lastStoredRaw = null, lastRecord = null, convFmt = "fhir";
-
-  // ----- Mode: only this browser, or the hospital server -----
-  const params = new URLSearchParams(location.search);
-  let mode = params.get("group") ? "server" : localStorage.getItem("nis-mode") || "local";
-  $("groupIn").value = params.get("group") || localStorage.getItem("nis-group") || "";
-  $("srvUrl").textContent = MI.server();
-  const group = () => $("groupIn").value.trim();
-
-  function setMode(m) {
-    mode = m;
-    localStorage.setItem("nis-mode", m);
-    document.querySelectorAll("#modeTabs button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
-    $("localInfo").hidden = m !== "local";
-    $("serverInfo").hidden = m !== "server";
-    $("clearBtn").textContent = m === "local" ? "Delete all data" : "Delete a patient";
-    $("result").hidden = true;
-    refreshWard();
-  }
-
-  // ----- Receiving -----
-
-  function record(p, n) {
-    return { id: p.id || ("NIS-" + n), patient: p.patient, bpm: Number(p.value),
-             sdnn: p.sdnn === null ? 0 : Math.round(p.sdnn), start: p.timeMs, dur: p.dur || 0, tz: p.tz || 0 };
-  }
-
-  // Only in this browser: the checks run here and the measurement goes to local storage
-  function receiveLocal(text, via) {
-    const list = load(), p = NIS.parse(text);
-    const checks = NIS.check(p, !!p.id && list.some(x => x.id === p.id));
-    const accepted = !checks.some(c => c.status === "error"), dup = checks.some(c => c.status === "dup");
-    let storedN = null;
-    if (accepted && !dup) {
-      storedN = list.length ? Math.max(...list.map(x => x.n)) + 1 : 1;
-      list.push({ n: storedN, id: p.id || ("NIS-" + storedN), patient: p.patient, bpm: Number(p.value),
-                  sdnn: p.sdnn, timeMs: p.timeMs, tz: p.tz, dur: p.dur, format: p.format, via, received: Date.now() });
-      save(list);
-      lastStoredRaw = text;
-    }
-    lastRecord = accepted ? record(p, storedN) : null;
-    show(p.format, checks, accepted, dup, NIS.answerText(p, checks, accepted, dup, storedN), text, via);
-  }
-
-  // On the hospital server: the message goes over the network, the server checks it and answers
-  async function receiveServer(text, via) {
-    if (!MI.validGroup(group())) { alert("Fill in the ward code first (letters, digits, - or _)."); $("groupIn").focus(); return; }
-    localStorage.setItem("nis-group", group());
-    const p = NIS.parse(text);
-    try {
-      const r = await MI.send(text, group(), via);
-      if (r.accepted && !r.dup) lastStoredRaw = text;
-      lastRecord = r.accepted ? record(p, 0) : null;
-      show(p.format, r.checks, r.accepted, r.dup, r.request + "\n\n" + r.answer, text, via + ", sent to the hospital server");
-    } catch (e) {
-      lastRecord = null;
-      show(p.format, [], false, false, "No answer: " + e.message, text, via);
-      $("verdict").textContent = "The hospital server cannot be reached";
-    }
-  }
-
-  async function receive(text, via) {
-    text = text.trim();
-    if (!text) return;
-    if (mode === "server") await receiveServer(text, via); else receiveLocal(text, via);
-    refreshWard();
-  }
-
-  function show(format, checks, accepted, dup, answer, text, via) {
-    $("result").hidden = false;
-    const v = $("verdict"), patient = (lastRecord && lastRecord.patient) || "";
-    v.className = "verdict " + (!accepted ? "bad" : dup ? "dup" : "ok");
-    v.textContent = !accepted ? "Rejected: the message was not stored"
-                  : dup ? "Accepted, but received before: not stored again"
-                  : `Accepted and stored for patient ${patient}`;
-    $("via").textContent = `Received ${via} as ${format}.`;
-    $("rawMsg").textContent = text.replace(/\r/g, "\n");
-    const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
-    $("checks").innerHTML = checks.map(c =>
-      `<tr><td class="st s-${esc(c.status)}">${sym[c.status] || "?"}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("");
-    $("answer").textContent = answer;
-    $("convBox").hidden = !lastRecord || !isFinite(lastRecord.start);
-    if (!$("convBox").hidden) showConv(convFmt);
-    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  function showConv(fmt) {
-    convFmt = fmt;
-    document.querySelectorAll("#convTabs button").forEach(b => b.classList.toggle("on", b.dataset.c === fmt));
-    $("convMsg").textContent = fmt === "fhir" ? MI.buildFHIR(lastRecord, true) : MI.buildHL7(lastRecord).replace(/\r/g, "\n");
-  }
-
-  // ----- The ward -----
-
-  function renderWard(list, note) {
-    list = list.slice().sort((a, b) => b.received - a.received);
-    $("wardEmpty").hidden = list.length > 0 && !note;
-    $("wardEmpty").textContent = note || "No measurements yet.";
-    $("ward").innerHTML = list.map(x => {
-      const out = x.bpm < 60 || x.bpm > 100;
-      const t = isFinite(x.timeMs) ? new Date(x.timeMs).toLocaleString() : "?";
-      return `<tr><td>${esc(x.patient)}</td><td class="${out ? "bpm-out" : ""}">${esc(x.bpm)} /min</td>` +
-             `<td>${x.sdnn === null || x.sdnn === undefined ? "–" : Math.round(x.sdnn) + " ms"}</td><td>${esc(t)}</td>` +
-             `<td>${esc(x.format)}, ${esc(x.via)}</td></tr>`;
-    }).join("");
-  }
-  let wardBusy = false;
-  async function refreshWard() {
-    if (mode === "local") { $("wardTitle").textContent = "Patients on the ward (this browser)"; renderWard(load()); return; }
-    const g = group();
-    $("wardTitle").textContent = `Patients on the ward ${g || "?"} (hospital server)`;
-    if (!MI.validGroup(g)) { renderWard([], "Fill in the ward code above."); return; }
-    if (wardBusy) return;
-    wardBusy = true;
-    try {
-      const r = await fetch(`${MI.server()}/ward?group=${encodeURIComponent(g)}`);
-      const d = await r.json();
-      if (mode === "server" && g === group()) renderWard(d.measurements || [], r.ok ? "" : "Server: " + JSON.stringify(d));
-    } catch (e) { renderWard([], "The hospital server cannot be reached: " + e.message); }
-    finally { wardBusy = false; }
-  }
-  setInterval(() => { if (mode === "server" && !document.hidden) refreshWard(); }, 5000);
-
-  // ----- Inputs -----
-
-  $("codeBtn").onclick = () => {
-    $("codeErr").hidden = true;
-    try {
-      const m = MI.decodeCode($("codeIn").value);
-      m.patient = $("codePatient").value.trim();
-      localStorage.setItem("nis-last-patient", m.patient);
-      receive($("codeFmt").value === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), "with a transfer code");
-    } catch (e) { $("codeErr").textContent = e.message; $("codeErr").hidden = false; }
-  };
-  $("codePatient").value = localStorage.getItem("nis-last-patient") || "";
-  $("pasteBtn").onclick = () => receive($("pasteIn").value, "as a pasted message");
-
-  // Examples for the exercise "Find the mistake" (A to F)
-  function example(kind) {
-    const m = { id: "EX-" + Math.random().toString(36).slice(2, 8).toUpperCase(), patient: "demo-patient", bpm: 74, sdnn: 45,
-                start: Date.now() - 3 * 60000, dur: 30, tz: -new Date().getTimezoneOffset() };
-    const fhir = () => MI.buildFHIR(m, true), hl7 = () => MI.buildHL7(m).replace(/\r/g, "\n");
-    switch (kind) {
-      case "okF": return fhir();
-      case "okH": return hl7();
-      case "A": return hl7().replace("/min^beats per minute^UCUM", "bpm^^UCUM");
-      case "B": return hl7().replace(/PID\|1\|\|[^|]*\|\|[^\n]*/, "PID|1||^^^FRI^PI||Student^Test");
-      case "C": return fhir().replace('"value": 74', '"value": "74"');
-      case "D": { const o = JSON.parse(fhir()); delete o.effectivePeriod;
-                  o.effectiveDateTime = MI.isoTime(m.start, m.tz).slice(0, 19); return JSON.stringify(o, null, 2); }
-      case "E": return hl7().replace("||74|/min", "||770|/min").replace("|60-100|N|", "|60-100|H|");
-      case "F": return lastStoredRaw || hl7();           // the last stored message once more
-    }
-  }
-  document.querySelectorAll("#examples button").forEach(b => b.onclick = () => { $("pasteIn").value = example(b.dataset.ex); });
-  document.querySelectorAll("#convTabs button").forEach(b => b.onclick = () => showConv(b.dataset.c));
-  document.querySelectorAll("#modeTabs button").forEach(b => b.onclick = () => setMode(b.dataset.m));
-  $("groupIn").onchange = () => { localStorage.setItem("nis-group", group()); refreshWard(); };
-  $("clearBtn").onclick = async () => {
-    if (mode === "local") {
-      if (!confirm("Delete all measurements stored in this browser?")) return;
-      localStorage.removeItem(KEY); refreshWard(); $("result").hidden = true;
-      return;
-    }
-    const patient = prompt(`Delete all measurements of which patient on the ward ${group()}?`, localStorage.getItem("nis-last-patient") || "");
-    if (!patient) return;
-    try {
-      const r = await fetch(`${MI.server()}/ward?group=${encodeURIComponent(group())}&patient=${encodeURIComponent(patient.trim())}`, { method: "DELETE" });
-      const d = await r.json();
-      alert(r.ok ? `Deleted ${d.deleted} measurement(s) of ${patient}.` : "Server: " + JSON.stringify(d));
-    } catch (e) { alert("The hospital server cannot be reached: " + e.message); }
-    refreshWard();
-  };
-
-  setMode(mode);
-  // A link from Camera Pulse or a QR code: the message is in the part after "#"
-  if (location.hash.startsWith("#m=")) {
-    MI.decodeLink(location.hash)
-      .then(text => receive(text, "in a link"))
-      .catch(e => { $("result").hidden = false; $("verdict").className = "verdict bad";
-                    $("verdict").textContent = "The link is damaged: " + e.message; })
-      .finally(() => history.replaceState(null, "", location.pathname + location.search));   // a reload must not receive it again
-  }
-})();
-</script>
+<script src="nis.js"></script>
 </body>
 </html>

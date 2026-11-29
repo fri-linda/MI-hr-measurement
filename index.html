@@ -74,6 +74,7 @@
   <h1>Camera Pulse</h1>
   <p class="sub">Heart rate from a short video of your fingertip (photoplethysmography, PPG).
     The video is evaluated in this browser and is not uploaded anywhere.</p>
+  <p class="note" id="acctTop" hidden style="margin:-6px 0 12px"></p>
 
   <div class="card">
     <h2>1. Record a video</h2>
@@ -136,23 +137,36 @@
     <h2>Send to the hospital system</h2>
     <label>Patient ID (a nickname, not your real name)
       <input class="pid" id="patientId" maxlength="20" autocomplete="off" spellcheck="false"></label>
+    <div class="plotlabel" style="margin-top:10px">Situation</div>
+    <div class="fmtpick" id="situation">
+      <button data-s="rest">at rest</button>
+      <button data-s="exercise">after 20 squats</button>
+      <button data-s="recovery">2 min later</button>
+      <button data-s="" class="on">not stated</button>
+    </div>
     <div class="fmtpick" id="sendFmt">
       <button data-f="fhir" class="on">as FHIR</button>
       <button data-f="hl7">as HL7 v2</button>
     </div>
     <h3 class="sendh">Over the network, to the hospital server</h3>
-    <label>Ward (group code from the teacher)
-      <input class="pid" id="groupId" maxlength="24" autocomplete="off" spellcheck="false" placeholder="e.g. UT-0900"></label>
-    <div class="sendrow">
-      <button class="primary" id="serverBtn">Send to the hospital server</button>
+    <div id="loginBox">
+      <label>Access code from your slip
+        <input class="pid" id="accessKey" maxlength="24" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" style="width:14em"></label>
+      <div class="sendrow"><button id="loginBtn">Log in</button></div>
+    </div>
+    <div id="loggedBox" hidden>
+      <p class="note" style="margin:0">Logged in as <b id="loggedAs"></b>. <a href="#" id="logoutLink">Log out</a></p>
+      <div class="sendrow">
+        <button class="primary" id="serverBtn">Send to the hospital server</button>
+      </div>
     </div>
     <div id="serverRes" hidden>
       <p class="verdict" id="serverVerdict"></p>
       <pre id="serverAnswer"></pre>
-      <p class="note" style="margin:0"><a id="wardLink" href="nis.html" target="_blank">Open the ward in the hospital system</a></p>
+      <p class="note" style="margin:0" id="recordLinkP" hidden><a id="recordLink" href="nis.html" target="_blank">Open my record in the hospital system</a></p>
     </div>
     <p class="note" style="margin:6px 0 0">This really uploads the message (the values, not the video) to the
-      course server. It is kept there for 24 hours and then deleted.</p>
+      course server. Only you, the teacher and classmates you allow can see it, and it is deleted after 7 days.</p>
 
     <h3 class="sendh">Without a server</h3>
     <div class="plotlabel">Transfer code: on a computer open the hospital system and type it there,
@@ -642,7 +656,7 @@ if (typeof document !== "undefined") (() => {
   function measurement() {
     const dur = Math.min(31, Math.round(result.dur));
     const m = { patient: patientId(), bpm: Math.round(result.s.meanBpm), sdnn: Math.round(result.s.sdnn),
-                start: recordedAt.getTime() - dur * 1000, dur, tz: -recordedAt.getTimezoneOffset() };
+                start: recordedAt.getTime() - dur * 1000, dur, tz: -recordedAt.getTimezoneOffset(), situation };
     m.start = Math.floor(m.start / 60000) * 60000;      // the transfer code keeps whole minutes
     m.code = MI.encodeCode(m);
     m.id = MI.idFromCode(m.code);
@@ -729,24 +743,72 @@ if (typeof document !== "undefined") (() => {
     document.querySelectorAll("#sendFmt button").forEach(x => x.classList.toggle("on", x === b));
     updateSend();
   });
-  // Over the network to the hospital server (server/worker.js)
+  let situation = "";
+  document.querySelectorAll("#situation button").forEach(b => b.onclick = () => {
+    situation = b.dataset.s;
+    document.querySelectorAll("#situation button").forEach(x => x.classList.toggle("on", x === b));
+    updateSend();
+  });
+
+  // ----- Over the network to the hospital server (server/worker.js), with the access code -----
   const params = new URLSearchParams(location.search);
-  $("groupId").value = params.get("group") || localStorage.getItem("nis-group") || "";
-  const wardHref = g => "nis.html?" + new URLSearchParams({ group: g, ...(params.get("server") ? { server: params.get("server") } : {}) });
-  $("serverBtn").onclick = async () => {
-    const g = $("groupId").value.trim();
-    $("serverRes").hidden = false;
+  const withServer = page => page + (params.get("server") ? "?server=" + encodeURIComponent(params.get("server")) : "");
+  let accessKey = localStorage.getItem("cp-key") || "", account = null;
+  if (location.hash.startsWith("#key=")) {               // from the QR code on the slip; "#..." never reaches GitHub
+    accessKey = decodeURIComponent(location.hash.slice(5));
+    localStorage.setItem("cp-key", accessKey);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  function showAccount() {
+    $("loginBox").hidden = !!account; $("loggedBox").hidden = !account;
+    $("acctTop").hidden = !account;
+    if (account) {
+      text("loggedAs", `${account.patient} (group ${account.group})`);
+      text("acctTop", `Logged in to the hospital system as ${account.patient}.`);
+      $("patientId").value = account.patient;
+    }
+    $("patientId").disabled = !!account;
+    updateSend();
+  }
+  async function login(k) {
     const v = $("serverVerdict");
-    if (!MI.validGroup(g)) { v.className = "verdict bad"; v.textContent = "Fill in the ward code (letters, digits, - or _)."; $("serverAnswer").textContent = ""; return; }
-    localStorage.setItem("nis-group", g);
-    const m = measurement();
+    try {
+      const r = await MI.api("/me", { key: k });
+      if (r.ok && r.data.patient) {
+        account = r.data; accessKey = k; localStorage.setItem("cp-key", k);
+        $("serverRes").hidden = true;
+      } else {
+        account = null;
+        if (r.status === 401) localStorage.removeItem("cp-key");
+        $("serverRes").hidden = false; v.className = "verdict bad";
+        v.textContent = r.ok ? "This is the teacher key: log in with a student access code." : r.error;
+        $("serverAnswer").textContent = ""; $("recordLinkP").hidden = true;
+      }
+    } catch (e) {
+      $("serverRes").hidden = false; v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;
+    }
+    showAccount();
+  }
+  $("loginBtn").onclick = () => login($("accessKey").value.trim());
+  $("logoutLink").onclick = e => {
+    e.preventDefault();
+    account = null; accessKey = ""; localStorage.removeItem("cp-key");
+    $("patientId").value = localStorage.getItem("cp-patient") || "";
+    $("serverRes").hidden = true; showAccount();
+  };
+  if (accessKey) login(accessKey);
+
+  $("serverBtn").onclick = async () => {
+    const v = $("serverVerdict"), m = measurement();
+    $("serverRes").hidden = false; $("recordLinkP").hidden = true;
     $("serverBtn").disabled = true; v.className = "verdict"; v.textContent = "Sending…"; $("serverAnswer").textContent = "";
     try {
-      const r = await MI.send(sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), g, "from Camera Pulse");
+      const r = await MI.send(sendFmt === "fhir" ? MI.buildFHIR(m, true) : MI.buildHL7(m), accessKey, "from Camera Pulse");
       v.className = "verdict " + (!r.accepted ? "bad" : r.dup ? "dup" : "ok");
-      v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : `Stored on the ward ${g}`;
+      v.textContent = !r.accepted ? "Rejected by the server" : r.dup ? "Already received before: not stored again" : `Stored in the record of ${m.patient}`;
       $("serverAnswer").textContent = r.request + "\n\n" + r.answer;
-      $("wardLink").href = wardHref(g);
+      $("recordLink").href = withServer("nis.html");
+      $("recordLinkP").hidden = !r.accepted;
     } catch (e) {
       v.className = "verdict bad"; v.textContent = "The server cannot be reached: " + e.message;
     } finally { $("serverBtn").disabled = false; }

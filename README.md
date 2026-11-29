@@ -17,18 +17,26 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
 2. **Over the network** to the hospital server (`server/`, a Cloudflare Worker with a D1 database
    in the EU jurisdiction): https://mi-nis.mi-nis-server.workers.dev
 
+   The teacher generates accounts on `admin.html` (with the teacher key) and prints slips: a pseudonym,
+   an access code and a QR code that opens Camera Pulse logged in (the code travels after `#`).
+   The server keeps only a SHA-256 hash of each code. Every request carries `Authorization: Bearer <code>`.
+
    | Request | Answer |
    |---|---|
-   | `POST /fhir/Observation?group=G` (FHIR JSON) | `201 Created` + Observation, `200 OK` for a duplicate, `400` + OperationOutcome |
-   | `POST /hl7?group=G` (HL7 v2 ORU^R01) | ACK with `MSA\|AA`, `AE` (with ERR segments) or `AR` |
-   | `GET /fhir/Observation?group=G[&patient=P]` | FHIR Bundle |
-   | `GET /fhir/Observation/N` | one Observation |
-   | `GET /ward?group=G` | the ward list as simple JSON |
-   | `DELETE /ward?group=G&patient=P` | deletes the measurements of one patient |
+   | `POST /fhir/Observation` (FHIR JSON) | `201 Created` + Observation, `200 OK` for a duplicate, `400` + OperationOutcome |
+   | `POST /hl7` (HL7 v2 ORU^R01) | ACK with `MSA\|AA` or `AE` (with ERR segments) |
+   | no or unknown code | `401 Unauthorized` |
+   | a message about another patient | `403 Forbidden` |
+   | `GET /me` | own account, consents |
+   | `GET /fhir/Observation[?patient=P]`, `GET /fhir/Observation/N` | FHIR Bundle / one Observation |
+   | `GET /measurements`, `DELETE /measurements/N` | the same as simple JSON, deleting own measurement |
+   | `POST /consent {"patient": "P"}`, `DELETE /consent/P` | P may (no longer) see my measurements |
+   | `/admin/accounts` (teacher key) | generate, list, new code, delete accounts or a group |
 
-   The group (ward) is any code of 1 to 24 letters, digits, `-` or `_`, e.g. `UT-0900`.
-   Only the values of accepted measurements are stored, never the video, and they are deleted
-   24 hours after they arrived. `nis.html?group=UT-0900` opens the ward of that group directly.
+   A student sees only their own measurements and those of classmates who shared theirs.
+   The situation of a measurement (at rest, after 20 squats, 2 minutes later) travels as a note
+   (FHIR `Observation.note`, HL7 `NTE`). Only the values of accepted measurements are stored, never the
+   video. Measurements are deleted 7 days after they arrived, accounts on 14. 2. 2027.
 
 The checks are in `nis-core.js`, shared by the page and the server, so both check every message
 in the same way.
@@ -39,10 +47,13 @@ in the same way.
 cd server
 npm install
 npx wrangler login
-npx wrangler deploy                                        # after a change of worker.js or nis-core.js
-npx wrangler d1 execute mi-nis --remote --command "SELECT grp, COUNT(*) FROM measurement GROUP BY grp"
-npx wrangler d1 execute mi-nis --remote --command "DELETE FROM measurement"   # delete everything
+npx wrangler deploy                                        # after a change of worker.js, nis-core.js or messages.js
+npx wrangler secret put TEACHER_KEY                        # set or change the teacher key
+npx wrangler d1 execute mi-nis --remote --command "SELECT grp, COUNT(*) FROM account GROUP BY grp"
+npx wrangler d1 execute mi-nis --remote --command "DELETE FROM measurement"   # delete all measurements
 npx wrangler dev                                           # local test server on http://localhost:8787
 ```
+
+For the local test server put `TEACHER_KEY=...` into `server/.dev.vars` (not committed).
 
 `?server=http://localhost:8787` in the address of either page switches it to the local test server.

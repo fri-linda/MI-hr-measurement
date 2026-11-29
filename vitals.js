@@ -4,6 +4,8 @@
  * same and always covers the last days, without being stored anywhere. Each patient has their own
  * baseline, a daily rhythm (lower at night) and now and then an episode: a fever day, a day of high
  * blood pressure, a moment after physical activity.
+ * Heart rate is not simulated: it comes only from the patient's own measurements (Camera Pulse, the
+ * simulator on the NIS page); PARAMS.hr gives its range and codes.
  * Used by the server (server/worker.js), which also returns it as FHIR Observations.
  */
 "use strict";
@@ -36,7 +38,7 @@ const VITALS = (() => {
   // All values of one patient from `from` to `to` (ms since 1970)
   function history(patient, from, to) {
     const b = k => rnd(patient, "base", k);
-    const hr0 = 58 + 16 * b("hr"), sys0 = 112 + 20 * b("sys"), dia0 = 70 + 12 * b("dia");
+    const sys0 = 112 + 20 * b("sys"), dia0 = 70 + 12 * b("dia");
     const spo0 = 96.6 + 2 * b("spo2"), temp0 = 36.4 + 0.4 * b("temp"), rr0 = 13 + 4 * b("rr");
     const out = [];
     for (let t = Math.ceil(from / STEP) * STEP; t <= to; t += STEP) {
@@ -46,7 +48,6 @@ const VITALS = (() => {
       const highBp = rnd(patient, "bp", day) < 0.12 ? 1 : 0;
       const active = !night && rnd(patient, "active", t) < 0.07 ? 1 : 0;
       const n = k => noise(patient, k, t);
-      out.push({ p: "hr", t, v: round(hr0 - 7 * night + 18 * fever + 38 * active + 4 * n("hr"), 0) });
       out.push({ p: "bp", t, v: round(sys0 - 8 * night + 26 * highBp + 12 * active + 6 * n("sys"), 0),
                              v2: round(dia0 - 5 * night + 13 * highBp + 3 * active + 4 * n("dia"), 0) });
       out.push({ p: "spo2", t, v: Math.min(100, round(spo0 - 2.5 * fever + 0.8 * n("spo2"), 0)) });

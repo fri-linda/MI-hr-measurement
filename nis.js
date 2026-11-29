@@ -16,7 +16,7 @@
   let patient = "";               // whose record is shown
   let P = null, monitor = [];     // parameters and points of the home monitor (GET /vitals)
   let rows = [];                  // own heart rate measurements (GET /measurements)
-  let hours = 168, sel = "hr";    // the time shown and the chosen vital sign
+  let hours = 168, sel = "own";    // the time shown and the chosen vital sign
 
   // ----- Loading -----
 
@@ -64,7 +64,7 @@
     return monitor.concat(own).filter(x => x.t >= from).sort((a, b) => a.t - b.t);
   }
   const colorVar = p => `var(--c-${p === "own" ? "hr" : p})`;
-  const Q = p => p === "own" ? { ...P.hr, name: "My heart rate measurements" } : P[p];   // own = heart rate from Camera Pulse or the simulator
+  const Q = p => p === "own" ? P.hr : P[p];   // own = heart rate, only from Camera Pulse or the simulator
   const fmt = (x, q) => q.lo2 !== undefined ? `${x.v}/${x.v2}` : x.v.toFixed(q.dec);
   const out = x => { const q = Q(x.p); return q.lo !== undefined && (x.v < q.lo || x.v > q.hi || (x.v2 !== undefined && (x.v2 < q.lo2 || x.v2 > q.hi2))); };
   const rangeText = q => q.lo === undefined ? "" : q.lo2 !== undefined ? `usual range ${q.lo} to ${q.hi} / ${q.lo2} to ${q.hi2} ${q.unit}`
@@ -80,7 +80,7 @@
     $("recordTitle").textContent = me.teacher ? `Record of patient ${patient}` : "My record";
 
     // one tile for the own measurements, one per vital sign of the home monitor
-    $("vitals").innerHTML = ["own", ...Object.keys(P)].map(k => {
+    $("vitals").innerHTML = ["own", ...Object.keys(P).filter(k => k !== "hr")].map(k => {
       const q = Q(k);
       const a = all.filter(x => x.p === k), last = a[a.length - 1];
       let sub = "no values in this time";
@@ -171,7 +171,7 @@
       const xt = L + (tk - t0) / (now - t0) * (W - L - R);
       if (xt > L + 16 && xt < W - R - 16) ctx.fillText(label, xt, H - B + 6);
     }
-    if (!a.length) { ctx.textAlign = "center"; ctx.fillText("No values in this time", (L + W - R) / 2, H / 2); $("legend").innerHTML = ""; return; }
+    if (!a.length) { ctx.textAlign = "center"; ctx.fillText(byOrder ? "No heart rate yet: measure with Camera Pulse or use the simulator" : "No values in this time", (L + W - R) / 2, H / 2); $("legend").innerHTML = ""; return; }
     // lines
     const series = q.lo2 !== undefined ? [["v", c1], ["v2", c2]] : [["v", c1]];
     for (const [f, col] of series) {

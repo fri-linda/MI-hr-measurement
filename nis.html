@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hospital system (NIS)</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <style>
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; align-items: start; }
   /* the narrow column: long lines of messages wrap and long messages scroll */
@@ -17,7 +17,8 @@
   .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
   .head h2 { margin: 0; }
   .head .seg { margin: 0; }
-  .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .vitals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
+  @media (max-width: 1180px) { .vitals { grid-template-columns: repeat(3, 1fr); } }
   @media (max-width: 600px) { .vitals { grid-template-columns: 1fr 1fr; } }
   /* each vital sign has its colour (--c): a bar on the left, a tint when chosen, the line in the chart */
   .vital { text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--bg);
@@ -115,8 +116,8 @@
         <div class="card" id="simCard">
           <h2>Simulate a device</h2>
           <p class="note" style="margin:0 0 12px">Each button makes a measuring device send one heart rate as a FHIR
-            message to the server, the same way Camera Pulse does. Accepted values appear in <b>My heart rate
-            measurements</b> (the same colour); an invalid message is rejected and the checks show why.</p>
+            message to the server, the same way Camera Pulse does. Accepted values appear in <b>Heart rate</b>
+            (the same colour); an invalid message is rejected and the checks show why.</p>
           <div class="sim" id="sim">
             <button data-sim="normal">Normal value<small>50 to 100 /min</small></button>
             <button data-sim="high">High value<small>above 100 /min</small></button>
@@ -141,8 +142,8 @@
     For teaching purposes only (Medical Informatics, FRI UNIZA).</footer>
 </main>
 
-<script src="messages.js?v=8"></script>
-<script src="login.js?v=8"></script>
-<script src="nis.js?v=8"></script>
+<script src="messages.js?v=9"></script>
+<script src="login.js?v=9"></script>
+<script src="nis.js?v=9"></script>
 </body>
 </html>

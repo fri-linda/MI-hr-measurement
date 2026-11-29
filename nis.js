@@ -9,7 +9,6 @@
 
   let key = localStorage.getItem("nis-key") || "", me = null;      // me: the answer of GET /me
   let rows = [];                                                    // measurements from the server
-  let lastSent = null, lastRecord = null, convFmt = "fhir";
 
   // ----- Login: username and password give a token, sent as "Authorization: Bearer <token>" -----
 
@@ -18,6 +17,7 @@
     if (!me) return;
     $("whoAmI").textContent = me.teacher ? "the teacher" : `${me.username || "slip account"}, patient ID ${me.patient}`;
     $("groupPick").hidden = $("patientPick").hidden = !me.teacher;
+    $("simCard").hidden = !!me.teacher;                 // the teacher has no record of their own
   }
   function loginError(msg) { $("loginErr").textContent = msg; $("loginErr").hidden = !msg; }
   async function useToken(k) {
@@ -92,6 +92,10 @@
     $("stats").innerHTML = tile(`${Math.round(last.bpm)} /min`, "latest") + tile(`${Math.round(mean)} /min`, "mean") +
       tile(`${Math.round(Math.min(...bpm))} to ${Math.round(Math.max(...bpm))}`, "lowest to highest") +
       tile(`${out} of ${list.length}`, "outside 60 to 100");
+    const mark = (shape, color) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px">` +
+      (shape === "c" ? `<circle cx="6" cy="6" r="4.5" fill="${color}"/>` : `<path d="M6 0.8 L11.5 10.8 L0.5 10.8 Z" fill="${color}"/>`) + `</svg>`;
+    $("legend").innerHTML = `Heart rate (/min): ${mark("c", "var(--series)")} within the usual resting range 60 to 100 (shaded), ` +
+      `${mark("t", "var(--bad)")} outside it.`;
     drawChart(list);
 
     const own = !me.teacher;
@@ -109,7 +113,7 @@
     c.width = W * dpr; c.height = H * dpr;
     const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
     const css = getComputedStyle(document.documentElement), v = name => css.getPropertyValue(name).trim();
-    const muted = v("--muted"), line = v("--line"), surface = v("--card"), series = v("--series");
+    const muted = v("--muted"), line = v("--line"), surface = v("--card"), series = v("--series"), bad = v("--bad");
     const L = 40, R = 12, T = 10, B = 26, n = list.length, pad = 18;
     const lo = Math.min(50, Math.floor(Math.min(...list.map(x => x.bpm)) / 10) * 10);
     const hi = Math.max(120, Math.ceil(Math.max(...list.map(x => x.bpm)) / 10) * 10);
@@ -127,9 +131,13 @@
     ctx.strokeStyle = series; ctx.lineWidth = 2; ctx.beginPath();
     list.forEach((x, i) => i ? ctx.lineTo(X(i), Y(x.bpm)) : ctx.moveTo(X(i), Y(x.bpm))); ctx.stroke();
     chartPts = list.map((x, i) => ({ x: X(i), y: Y(x.bpm), m: x }));
+    // within 60 to 100: a circle; outside: a red triangle (not colour alone)
     for (const p of chartPts) {
-      ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
-      ctx.fillStyle = series; ctx.strokeStyle = surface; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
+      const out = p.m.bpm < 60 || p.m.bpm > 100;
+      ctx.beginPath();
+      if (out) { ctx.moveTo(p.x, p.y - 7); ctx.lineTo(p.x + 6.5, p.y + 5); ctx.lineTo(p.x - 6.5, p.y + 5); ctx.closePath(); }
+      else ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
+      ctx.fillStyle = out ? bad : series; ctx.strokeStyle = surface; ctx.lineWidth = 2; ctx.fill(); ctx.stroke();
     }
   }
   function tipAt(clientX, clientY) {
@@ -173,62 +181,70 @@
     refresh();
   };
 
-  // ----- Sending a message by hand -----
+  // ----- Simulating a device -----
 
-  async function sendText(text) {
-    text = text.trim();
-    if (!text) return;
-    const p = NIS.parse(text);
+  let simFmt = "fhir";
+  const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  // A message with a value in the chosen range, or with one mistake
+  function simulated(kind) {
+    const bpm = kind === "high" ? rnd(101, 150) : kind === "low" ? rnd(40, 59) : rnd(60, 100);
+    const m = { patient: me.patient, bpm, sdnn: rnd(25, 80), start: Date.now() - 30000, dur: 30, tz: -new Date().getTimezoneOffset() };
+    m.id = "SIM-" + Math.random().toString(36).slice(2, 10).toUpperCase();
+    if (simFmt === "fhir") {
+      const o = JSON.parse(MI.buildFHIR(m));
+      if (kind === "invalid") {
+        const mistakes = [
+          () => { o.valueQuantity.code = "bpm"; },                            // not a UCUM unit
+          () => { delete o.subject; },                                        // no patient
+          () => { o.valueQuantity.value = String(bpm); },                     // a text, not a number
+          () => { o.effectivePeriod.start = o.effectivePeriod.start.slice(0, 19); },   // no time zone
+          () => { o.valueQuantity.value = bpm * 10; },                        // impossible value
+          () => { o.code.coding[0].code = "8480-6"; },                        // LOINC of systolic pressure
+        ];
+        mistakes[rnd(0, mistakes.length - 1)]();
+      }
+      return JSON.stringify(o, null, 2);
+    }
+    let h = MI.buildHL7(m).replace(/\r/g, "\n");
+    if (kind === "invalid") {
+      const mistakes = [
+        () => h.replace("/min^beats per minute^UCUM", "bpm^^UCUM"),                // not a UCUM unit
+        () => h.replace(/PID\|1\|\|[^\n]*/, "PID|1||^^^FRI^PI"),                    // no patient
+        () => h.replace(`||${bpm}|/min`, `||${bpm} bpm|/min`),                      // a text, not a number
+        () => h.replace(`||${bpm}|/min`, `||${bpm * 10}|/min`),                     // impossible value
+        () => h.replace("OBX|1|NM|8867-4^Heart rate^LN", "OBX|1|NM|8480-6^Heart rate^LN"),   // wrong LOINC
+        () => h.replace("ORU^R01^ORU_R01", "ADT^A01^ADT_A01"),                      // not an observation result
+      ];
+      h = mistakes[rnd(0, mistakes.length - 1)]();
+    }
+    return h;
+  }
+  async function simulate(kind) {
+    const text = simulated(kind);
     let r;
-    try { r = await MI.send(text, key, "pasted in the hospital system"); }
-    catch (e) { showResult(false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
-    if (r.accepted && !r.dup) lastSent = text;
-    lastRecord = r.accepted ? { id: p.id, patient: p.patient, bpm: Number(p.value), sdnn: p.sdnn === null ? 0 : Math.round(p.sdnn),
-                                start: p.timeMs, dur: p.dur || 0, tz: p.tz || 0 } : null;
+    try { r = await MI.send(text, key, "from the device simulator"); }
+    catch (e) { showResult(text, false, false, [], "No answer: " + e.message, "The hospital server cannot be reached"); return; }
     const refused = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found" }[r.status];
-    showResult(r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
+    showResult(text, r.accepted, r.dup, r.checks, r.request + "\n\n" + r.answer, refused && `Refused by the server (${r.status} ${refused})`);
     refresh();
   }
-  function showResult(accepted, dup, checks, answer, title) {
+  function showResult(text, accepted, dup, checks, answer, title) {
     $("result").hidden = false;
     const v = $("verdict");
     v.className = "verdict " + (!accepted ? "bad" : dup ? "dup" : "ok");
-    v.textContent = title || (!accepted ? "Rejected: the message was not stored" : dup ? "Received before: not stored again" : "Accepted and stored");
+    v.textContent = title || (!accepted ? "Rejected: the message was not stored" : dup ? "Received before: not stored again" : "Accepted and stored in your record");
+    $("sentMsg").textContent = text;
     const sym = { ok: "✓", warn: "!", error: "✗", dup: "=" };
     $("checks").innerHTML = checks.map(c =>
       `<tr><td class="st s-${esc(c.status)}">${sym[c.status] || "?"}</td><td>${esc(c.label)}</td><td>${esc(c.detail)}</td></tr>`).join("") ||
       `<tr><td class="st s-error">✗</td><td>Not checked</td><td>The server refused the request before reading its content: see its answer below.</td></tr>`;
     $("answer").textContent = answer;
-    $("convBox").hidden = !lastRecord || !isFinite(lastRecord.start);
-    if (!$("convBox").hidden) showConv(convFmt);
-    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
   }
-  function showConv(fmt) {
-    convFmt = fmt;
-    document.querySelectorAll("#convTabs button").forEach(b => b.classList.toggle("on", b.dataset.c === fmt));
-    $("convMsg").textContent = fmt === "fhir" ? MI.buildFHIR(lastRecord, true) : MI.buildHL7(lastRecord).replace(/\r/g, "\n");
-  }
-  $("pasteBtn").onclick = () => sendText($("pasteIn").value);
-  document.querySelectorAll("#convTabs button").forEach(b => b.onclick = () => showConv(b.dataset.c));
-
-  // Examples for the exercise "Find the mistake" (A to F), about the logged-in patient
-  function example(kind) {
-    const m = { patient: me && me.patient || "00000000", bpm: 74, sdnn: 45, start: Date.now() - 3 * 60000, dur: 30, tz: -new Date().getTimezoneOffset() };
-    m.id = "EX-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-    const fhir = () => MI.buildFHIR(m, true), hl7 = () => MI.buildHL7(m).replace(/\r/g, "\n");
-    switch (kind) {
-      case "okF": return fhir();
-      case "okH": return hl7();
-      case "A": return hl7().replace("/min^beats per minute^UCUM", "bpm^^UCUM");
-      case "B": return hl7().replace(/PID\|1\|\|[^\n]*/, "PID|1||^^^FRI^PI");
-      case "C": return fhir().replace('"value": 74', '"value": "74"');
-      case "D": { const o = JSON.parse(fhir()); delete o.effectivePeriod;
-                  o.effectiveDateTime = MI.isoTime(m.start, m.tz).slice(0, 19); return JSON.stringify(o, null, 2); }
-      case "E": return hl7().replace("||74|/min", "||770|/min").replace("|60-100|N|", "|60-100|H|");
-      case "F": return lastSent || hl7();                // the last stored message once more
-    }
-  }
-  document.querySelectorAll("#examples button").forEach(b => b.onclick = () => { $("pasteIn").value = example(b.dataset.ex); });
+  document.querySelectorAll("#simFmt button").forEach(b => b.onclick = () => {
+    simFmt = b.dataset.f;
+    document.querySelectorAll("#simFmt button").forEach(x => x.classList.toggle("on", x === b));
+  });
+  document.querySelectorAll("#sim button").forEach(b => b.onclick = () => simulate(b.dataset.sim));
 
   $("patientSel").onchange = renderRecord;
   $("groupSel").onchange = () => { $("patientSel").innerHTML = ""; refresh(); };

@@ -56,6 +56,9 @@
   .legend { font-size: .8rem; color: var(--muted); margin: 4px 0 6px; }
   .tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
          padding: 6px 8px; font-size: .78rem; box-shadow: 0 2px 8px rgba(0,0,0,.12); white-space: nowrap; }
+  .sim { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .sim button { padding: 12px; font-weight: 600; text-align: left; }
+  .sim button small { display: block; font-weight: 400; font-size: .78rem; color: var(--muted); margin-top: 2px; }
   .x { color: var(--muted); cursor: pointer; border: 0; background: none; padding: 0 4px; }
   [hidden] { display: none !important; }
 </style>
@@ -97,7 +100,7 @@
       <p class="note" id="recordNote" style="margin:0"></p>
       <div id="recordBody" hidden>
         <div class="stats" id="stats"></div>
-        <div class="legend">Heart rate of each measurement (/min); the shaded band is the usual resting range 60 to 100.</div>
+        <div class="legend" id="legend"></div>
         <div class="chartwrap">
           <canvas id="chart" role="img" aria-label="Heart rate of each measurement; the same values are in the table below"></canvas>
           <div class="tip" id="tip" hidden></div>
@@ -114,45 +117,32 @@
       </div>
     </div>
 
-    <div class="card">
-      <h2>Send a message by hand</h2>
-      <p class="note" style="margin:0 0 8px">Here you play the device: write or paste a FHIR Observation (JSON) or an
-        HL7 v2 ORU^R01 message and send it to the server, which checks it and answers like a real hospital system.
-        A message the server accepts is stored in your record like a real measurement.
-        The buttons fill in an example: FHIR and HL7 are correct, A to E each contain one mistake (find it before
-        you press Send), F sends your last accepted message once more.</p>
-      <textarea id="pasteIn" placeholder="FHIR Observation or HL7 v2 message" spellcheck="false"></textarea>
-      <div class="row" style="margin-top:8px; justify-content:space-between">
-        <div class="row" id="examples">
-          <span class="note">Examples:</span>
-          <button class="small" data-ex="okF">FHIR</button>
-          <button class="small" data-ex="okH">HL7</button>
-          <button class="small" data-ex="A">A</button>
-          <button class="small" data-ex="B">B</button>
-          <button class="small" data-ex="C">C</button>
-          <button class="small" data-ex="D">D</button>
-          <button class="small" data-ex="E">E</button>
-          <button class="small" data-ex="F">F: the last one again</button>
-        </div>
-        <button class="primary" id="pasteBtn">Send</button>
+    <div class="card" id="simCard">
+      <h2>Simulate a device</h2>
+      <p class="note" style="margin:0 0 8px">Each button makes a measuring device send one message to the server, the
+        same way Camera Pulse does. Accepted values are stored in your record and appear in the chart above;
+        an invalid message is rejected and the checks show why.</p>
+      <div class="tabs" id="simFmt">
+        <button data-f="fhir" class="on">as FHIR</button>
+        <button data-f="hl7">as HL7 v2</button>
+      </div>
+      <div class="sim" id="sim">
+        <button data-sim="normal">Normal value<small>60 to 100 /min</small></button>
+        <button data-sim="high">High value<small>above 100 /min</small></button>
+        <button data-sim="low">Low value<small>below 60 /min</small></button>
+        <button data-sim="invalid">Invalid message<small>one mistake inside</small></button>
       </div>
     </div>
 
     <div class="card" id="result" hidden>
       <h2>Answer of the server</h2>
       <p class="verdict" id="verdict"></p>
+      <h3>Message sent</h3>
+      <pre id="sentMsg"></pre>
       <h3>Checks</h3>
       <table><tbody id="checks"></tbody></table>
       <h3>Request and answer</h3>
       <pre id="answer"></pre>
-      <div id="convBox" hidden>
-        <h3>The stored measurement in both standards</h3>
-        <div class="tabs" id="convTabs">
-          <button data-c="fhir" class="on">FHIR</button>
-          <button data-c="hl7">HL7 v2</button>
-        </div>
-        <pre id="convMsg"></pre>
-      </div>
     </div>
   </div>
 
@@ -160,7 +150,6 @@
 </main>
 
 <script src="messages.js"></script>
-<script src="nis-core.js"></script>
 <script src="nis.js"></script>
 </body>
 </html>

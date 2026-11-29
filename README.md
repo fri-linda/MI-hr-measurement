@@ -5,8 +5,8 @@ Teaching material for the course Medical Informatics, FRI UNIZA. Not a medical d
 - **Camera Pulse** (`index.html`): heart rate from a video of a fingertip (photoplethysmography, PPG).
   The video is evaluated in the browser and never uploaded.
   https://fri-linda.github.io/MI-hr-measurement/
-- **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export) and sending
-  FHIR or HL7 v2 messages by hand, with the checks and the answer of the server.
+- **Hospital system, NIS** (`nis.html`): the patient record (chart, table, export) and a device simulator
+  (normal, high, low value or an invalid message, as FHIR or HL7 v2) with the checks and the answer of the server.
   https://fri-linda.github.io/MI-hr-measurement/nis.html
 
 ## The hospital server

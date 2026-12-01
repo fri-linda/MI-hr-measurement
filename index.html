@@ -447,9 +447,14 @@ if (typeof document !== "undefined") (() => {
     out.seen = 0;
     out.add = (ts, img, w, h, hdr) => {
       if (out.done) return true;
-      out.seen++;
       if (!grab) { grab = makeGrabber(hdr); out.hdr = !!hdr; }
       const [r, g, b] = grab(img, w, h);
+      return out.addRGB(ts, r, g, b);
+    };
+    // a frame given directly as the mean colour of its centre
+    out.addRGB = (ts, r, g, b) => {
+      if (out.done) return true;
+      out.seen++;
       const finger = r > 60 && r > 1.6 * g && r > 1.6 * b;
       if (out.start === null) {
         if (!fromFile) out.start = ts;
@@ -490,6 +495,9 @@ if (typeof document !== "undefined") (() => {
   }
 
   const isHdr = cs => !!cs && (cs.primaries === "bt2020" || cs.transfer === "hlg" || cs.transfer === "pq");
+
+  // A decoder that stops answering (seen on phones) must not keep the page waiting for ever
+  const stallGuard = (p, ms = 10000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("the decoder stopped")), ms))]);
 
   // Decodes the frames one after another. Throws if this browser or this file cannot be
   // decoded this way (before any frame was read), then the caller plays the video instead.
@@ -562,22 +570,21 @@ if (typeof document !== "undefined") (() => {
             duration: Math.round(1e6 * s.duration / s.timescale), data: s.data }));
           // do not run ahead of the decoder: a phone has only a few frame buffers
           if (decoder.decodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
-          while (decoder.decodeQueueSize > 8 && !decodeError) await new Promise(r => decoder.addEventListener("dequeue", r, { once: true }));
+          while (decoder.decodeQueueSize > 8 && !decodeError) await stallGuard(new Promise(r => decoder.addEventListener("dequeue", r, { once: true })));
           if (sent - lastRelease >= 120) { mp4.releaseUsedSamples(track.id, s.number); for (let i = lastRelease; i < sent - 1; i++) samples[i].data = null; lastRelease = sent - 1; }
         }
         if (decodeError) throw decodeError;
         if (out.done || evalCancel || pos >= file.size) break;
         await append();
       }
-      if (!out.done && !evalCancel) await decoder.flush();
+      if (!out.done && !evalCancel) await stallGuard(decoder.flush());
     } catch (e) {
-      if (!outputs) throw e;                   // nothing decoded: try playing the video instead
-      if (!evalCancel && !out.done) throw new Error("the video could not be decoded completely");
+      if (!evalCancel) throw e;                // the caller tries the other ways of reading the video
     } finally {
       if (decoder.state !== "closed") decoder.close();
       mp4.stop();
     }
-    if (decodeError && !outputs) throw decodeError;
+    if (decodeError && !evalCancel) throw decodeError;
     return out;
   }
 
@@ -592,14 +599,28 @@ if (typeof document !== "undefined") (() => {
     const url = URL.createObjectURL(blob);
     v.src = url;
     try {
-      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("the video cannot be decoded")); });
+      // Safari on the iPhone may not load a video before it is played: wait 3 s, then start it
+      const loaded = new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("the video cannot be decoded")); });
+      const wait = ms => new Promise(r => setTimeout(() => r("timeout"), ms));
+      if (await Promise.race([loaded, wait(3000)]) === "timeout") {
+        v.play().then(() => v.pause()).catch(() => {});
+        if (await Promise.race([loaded, wait(10000)]) === "timeout") throw new Error("the video could not be loaded");
+      }
       if (!v.requestVideoFrameCallback) throw new Error("this browser cannot read video frames");
       const out = frameCollector(fromFile, rate < 1 ? ` (repeated at ${rate}× speed)` : "");
       let lastPresented = null, dropped = 0;
       await new Promise((resolve, reject) => {
         let done = false;
-        const finish = () => { if (!done) { done = true; v.pause(); resolve(); } };
+        let lastActivity = performance.now();
+        const finish = () => { if (!done) { done = true; clearInterval(watch); v.pause(); resolve(); } };
+        // the browser stopped playing or handing over frames (seen on iPhones): give up after 8 s
+        // without progress; with no frame at all the caller tries the built-in decoder instead
+        const watch = setInterval(() => {
+          if (evalCancel) return finish();
+          if (performance.now() - lastActivity > 8000) finish();
+        }, 500);
         const onFrame = (now, md) => {
+          lastActivity = performance.now();
           if (done) return;
           if (evalCancel) { finish(); return; }
           if (lastPresented !== null && md.presentedFrames > lastPresented + 1) dropped += md.presentedFrames - lastPresented - 1;
@@ -610,8 +631,9 @@ if (typeof document !== "undefined") (() => {
         v.onended = finish;
         v.requestVideoFrameCallback(onFrame);
         v.playbackRate = rate;
-        v.play().catch(reject);
+        v.play().catch(e => { clearInterval(watch); reject(e); });
       });
+      out.videoDuration = v.duration;
       const span = out.t.length ? out.t[out.t.length - 1] : 0;
       // the video played to the end, but frames came only from a part of it: the browser stopped
       // handing them over (a busy or power-saving phone)
@@ -636,18 +658,61 @@ if (typeof document !== "undefined") (() => {
       "High efficiency video in the settings of the camera), or use one of the sample recordings.";
   }
 
+  // Last resort for a video the browser cannot decode itself (typically HEVC/H.265 on a computer
+  // or in Firefox): ffmpeg compiled to WebAssembly decodes it in a worker (ffmpeg-worker.js). It
+  // has to be downloaded first (about 32 MB, once; then the browser keeps it) and is slower.
+  function decodeWithFfmpeg(file, fromFile) {
+    return new Promise((resolve, reject) => {
+      if (typeof Worker === "undefined" || typeof WebAssembly === "undefined") return reject(new Error("no WebAssembly"));
+      const w = new Worker("ffmpeg-worker.js");
+      const note = " (this browser cannot decode this video format itself; the built-in decoder is used, which takes longer)";
+      setStatus("Loading the video decoder…" + note, "warn");
+      const stop = setInterval(() => { if (evalCancel) { clearInterval(stop); w.terminate(); resolve(frameCollector(fromFile)); } }, 200);
+      w.onerror = e => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "the decoder failed")); };
+      w.onmessage = ({ data: d }) => {
+        if (d.type === "progress") { setStatus(`Decoding the video… ${Math.round(d.t)} s${note}`, "warn"); return; }
+        clearInterval(stop); w.terminate();
+        if (d.type === "error") return reject(new Error(d.message));
+        const out = frameCollector(fromFile, note), px = d.w * d.h, fr = px * 3;
+        for (let k = 0; k < d.t.length; k++) {
+          let r = 0, g = 0, b = 0;
+          for (let i = k * fr; i < (k + 1) * fr; i += 3) { r += d.rgb[i]; g += d.rgb[i + 1]; b += d.rgb[i + 2]; }
+          if (out.addRGB(d.t[k], r / px, g / px, b / px)) break;
+        }
+        resolve(out);
+      };
+      w.postMessage({ file, seconds: 75 });
+    });
+  }
+
+  // seconds of the recording with the fingertip that a reading covers
+  const covered = out => out && out.t.length ? out.t[out.t.length - 1] : -1;
+  // a reading by playback is complete if it covers the recording up to its end (or MAX_DUR)
+  const complete = out => !!out && out.seen > 0 && out.start !== null &&
+    (out.done || !isFinite(out.videoDuration) || covered(out) >= Math.min(MAX_DUR, out.videoDuration - out.start) - 2);
+
   async function readVideo(blob, fromFile) {
     const hint = { hdr: false };
     try { return await decodeVideo(blob, fromFile, hint); }
     catch (e) {
       if (evalCancel) throw e;
       console.info("Frame-by-frame decoding not possible (" + (e && e.message || e) + "), playing the video instead");
-      if (hint.unsupported && !document.createElement("video").canPlayType(`video/mp4; codecs="${hint.codec}"`))
-        throw new Error(cannotDecode(hint.codec));
-      const out = await playVideo(blob, fromFile, 1, hint.hdr).catch(err => { if (hint.codec) return null; throw err; });
-      // the browser played the file without a single picture: it cannot decode this video format
-      if (!evalCancel && (!out || !out.seen) && hint.codec) throw new Error(cannotDecode(hint.codec));
-      return out;
+      let out = null, why = null;
+      // the browser cannot decode this format at all: playing it would give no pictures
+      if (!(hint.unsupported && !document.createElement("video").canPlayType(`video/mp4; codecs="${hint.codec}"`)))
+        out = await playVideo(blob, fromFile, 1, hint.hdr).catch(err => { why = err; return null; });
+      if (evalCancel || complete(out)) return out;
+      // no pictures, no fingertip found or only a part of the video read: decode it with the
+      // built-in decoder and keep whichever reading covers more of the recording
+      try {
+        const out2 = await decodeWithFfmpeg(blob, fromFile);
+        return evalCancel || covered(out2) >= covered(out) ? out2 : out;
+      } catch (err) {
+        console.info("The built-in decoder failed: " + err.message);
+        if (out && out.seen) return out;
+        if (hint.codec) throw new Error(cannotDecode(hint.codec));
+        throw why || err;
+      }
     }
   }
 

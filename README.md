@@ -88,8 +88,12 @@ An HDR video (iPhone: HEVC 10-bit, Dolby Vision/HLG, BT.2020 colours) shows the 
 the ordinary colour range, so an ordinary canvas gives green and blue exactly 0. Such videos are read
 through a canvas with an extended range (float16) and converted back to BT.2020 colours, so all three
 channels are available. If the browser cannot decode the format at all (typically HEVC/H.265 on a
-computer or in Firefox), the page says so and explains how to record in H.264 instead of reporting
-that no fingertip was found.
+computer or in Firefox), or if playing it gives no frames, no fingertip or only a part of the
+recording, the video is decoded by FFmpeg compiled to WebAssembly (`ffmpeg-worker.js`,
+`vendor/ffmpeg/`, about 32 MB, downloaded only in this case). Every wait has a time limit, so a
+browser that stops handing over frames (seen on iPhones) no longer keeps the page waiting for ever.
+Order: WebCodecs, then playback, then FFmpeg. Only if all of them fail does the page show how to
+record the video in H.264 instead.
 
 ## Sample videos
 

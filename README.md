@@ -84,6 +84,13 @@ result, however busy the phone is, and the analysis is faster than real time. On
 possible (an older browser, WebM or another format) the video is played and the frames handed over during
 playback are read; then the result can differ slightly between two readings of the same video.
 
+An HDR video (iPhone: HEVC 10-bit, Dolby Vision/HLG, BT.2020 colours) shows the fingertip in a red outside
+the ordinary colour range, so an ordinary canvas gives green and blue exactly 0. Such videos are read
+through a canvas with an extended range (float16) and converted back to BT.2020 colours, so all three
+channels are available. If the browser cannot decode the format at all (typically HEVC/H.265 on a
+computer or in Firefox), the page says so and explains how to record in H.264 instead of reporting
+that no fingertip was found.
+
 ## Sample videos
 
 For students who do not record their own finger, `samples/` has four videos (25 s, 360 × 640, 30 frames/s),

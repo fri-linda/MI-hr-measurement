@@ -89,7 +89,7 @@
     <h2>2. Analysis</h2>
     <button class="primary wide" id="analyzeBtn">Select a video</button>
     <input type="file" id="videoFile" accept="video/*" hidden>
-    <div class="status"><span class="dot" id="dot"></span><span id="status">The analysis takes approximately as long as the recording.</span></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">The analysis usually takes a few seconds.</span></div>
     <p class="err" id="error" hidden></p>
   </div>
 
@@ -388,8 +388,53 @@ if (typeof document !== "undefined") (() => {
   // Where the browser cannot decode frames this way (an older browser, a format other than
   // MP4/MOV), the video is played and the frames handed over during playback are read instead;
   // then the result can differ slightly from one reading to the next.
-  const vgrab = document.createElement("canvas"); vgrab.width = 32; vgrab.height = 24;
-  const vctx = vgrab.getContext("2d", { alpha: false, willReadFrequently: true });
+  // An HDR video (iPhone: Dolby Vision / HLG, BT.2020 colours) shows the fingertip in a red so deep
+  // that it lies outside the ordinary colour range: drawn into an ordinary canvas, green and blue
+  // become exactly 0 and only red is left. For such a video a canvas with an extended range
+  // (16-bit floating point numbers) is used where the browser has one; it keeps values below 0
+  // and above 1 and with them the pulse in green and blue.
+  function makeGrabber(hdr) {
+    const c = document.createElement("canvas"); c.width = 32; c.height = 24;
+    if (hdr) {
+      try {
+        const x = c.getContext("2d", { alpha: false, willReadFrequently: true, colorType: "float16" });
+        const t = x && x.getImageData(0, 0, 1, 1, { pixelFormat: "rgba-float16" }).data;
+        if (t && !(t instanceof Uint8ClampedArray)) return grabHdr(x);
+      } catch (e) { /* not supported: an ordinary canvas below */ }
+      const c2 = document.createElement("canvas"); c2.width = 32; c2.height = 24;
+      try { const x = c2.getContext("2d", { alpha: false, willReadFrequently: true, colorSpace: "display-p3" });
+            if (x) return grabWith(x, { colorSpace: "display-p3" }); } catch (e) { }
+    }
+    return grabWith(c.getContext("2d", { alpha: false, willReadFrequently: true }));
+  }
+  // The extended canvas holds sRGB values. Each pixel is converted back to the BT.2020 colours
+  // of the recording (sRGB curve removed, colour matrix, sRGB curve again), so that red, green and
+  // blue are again the colours the camera recorded and all of them get darker with each beat.
+  const lin = v => v < 0 ? -lin(-v) : v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const enc = v => v < 0 ? -enc(-v) : v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  function grabHdr(ctx) {
+    return (img, w, h) => {
+      ctx.drawImage(img, w * 0.25, h * 0.25, w * 0.5, h * 0.5, 0, 0, 32, 24);
+      const d = ctx.getImageData(0, 0, 32, 24, { pixelFormat: "rgba-float16" }).data;
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const R = lin(d[i]), G = lin(d[i + 1]), B = lin(d[i + 2]);
+        r += enc(0.6274 * R + 0.3293 * G + 0.0433 * B);
+        g += enc(0.0691 * R + 0.9195 * G + 0.0114 * B);
+        b += enc(0.0164 * R + 0.0880 * G + 0.8956 * B);
+      }
+      return [r * 255 / 768, g * 255 / 768, b * 255 / 768];
+    };
+  }
+  function grabWith(ctx, opts) {
+    return (img, w, h) => {
+      ctx.drawImage(img, w * 0.25, h * 0.25, w * 0.5, h * 0.5, 0, 0, 32, 24);
+      const d = ctx.getImageData(0, 0, 32, 24, opts).data;
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+      return [r / 768, g / 768, b / 768];
+    };
+  }
   const MAX_DUR = 30;                         // the first 30 s with the finger
   let evalCancel = false;
 
@@ -398,13 +443,13 @@ if (typeof document !== "undefined") (() => {
   function frameCollector(fromFile, note) {
     const out = { t: [], r: [], g: [], b: [], finger: 0, frames: 0, start: null, done: false };
     let steady = null, lastStatus = 0;
-    out.add = (ts, img, w, h) => {
+    let grab = null;
+    out.seen = 0;
+    out.add = (ts, img, w, h, hdr) => {
       if (out.done) return true;
-      vctx.drawImage(img, w * 0.25, h * 0.25, w * 0.5, h * 0.5, 0, 0, 32, 24);
-      const d = vctx.getImageData(0, 0, 32, 24).data;
-      let r = 0, g = 0, b = 0;
-      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-      r /= 768; g /= 768; b /= 768;
+      out.seen++;
+      if (!grab) { grab = makeGrabber(hdr); out.hdr = !!hdr; }
+      const [r, g, b] = grab(img, w, h);
       const finger = r > 60 && r > 1.6 * g && r > 1.6 * b;
       if (out.start === null) {
         if (!fromFile) out.start = ts;
@@ -444,10 +489,11 @@ if (typeof document !== "undefined") (() => {
     }));
   }
 
+  const isHdr = cs => !!cs && (cs.primaries === "bt2020" || cs.transfer === "hlg" || cs.transfer === "pq");
+
   // Decodes the frames one after another. Throws if this browser or this file cannot be
   // decoded this way (before any frame was read), then the caller plays the video instead.
-  async function decodeVideo(file, fromFile) {
-    if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") throw new Error("no WebCodecs");
+  async function decodeVideo(file, fromFile, hint) {
     await loadMp4box();
     const mp4 = MP4Box.createFile();
     let track = null, ready = null, failed = null;
@@ -468,10 +514,15 @@ if (typeof document !== "undefined") (() => {
     if (!ready) throw failed || new Error("not an MP4/MOV file");
     track = ready.videoTracks && ready.videoTracks[0];
     if (!track) throw new Error("no video track");
+    hint.codec = track.codec;
 
     // the codec configuration (avcC, hvcC, ...) goes to the decoder as "description"
     const trak = mp4.getTrackById(track.id);
     let description;
+    const entry = trak.mdia.minf.stbl.stsd.entries[0] || {}, colr = entry.colr || {};
+    // HDR: Dolby Vision, 10-bit HEVC (iPhone), BT.2020 colours or an HDR transfer curve
+    hint.hdr = !!(entry.dvvC || entry.dvcC || /^(dvh1|dvhe)|^(hvc1|hev1)\.2\./.test(track.codec) ||
+                  colr.colour_primaries === 9 || colr.transfer_characteristics === 16 || colr.transfer_characteristics === 18);
     for (const e of trak.mdia.minf.stbl.stsd.entries) {
       const box = e.avcC || e.hvcC || e.vpcC || e.av1C;
       if (box) {
@@ -483,14 +534,15 @@ if (typeof document !== "undefined") (() => {
     }
     const config = { codec: track.codec.startsWith("vp08") ? "vp8" : track.codec,
                      codedWidth: track.video.width, codedHeight: track.video.height, description };
+    if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") throw new Error("no WebCodecs");
     const sup = await VideoDecoder.isConfigSupported(config).catch(() => null);
-    if (!sup || !sup.supported) throw new Error("codec " + track.codec + " is not supported");
+    if (!sup || !sup.supported) { hint.unsupported = true; throw new Error("codec " + track.codec + " is not supported"); }
 
     const out = frameCollector(fromFile);
     let decodeError = null, outputs = 0;
     const decoder = new VideoDecoder({
       output: frame => {
-        try { if (!out.done && !evalCancel) out.add(frame.timestamp / 1e6, frame, frame.displayWidth, frame.displayHeight); }
+        try { if (!out.done && !evalCancel) out.add(frame.timestamp / 1e6, frame, frame.displayWidth, frame.displayHeight, isHdr(frame.colorSpace)); }
         finally { frame.close(); outputs++; }
       },
       error: e => { decodeError = e; }
@@ -531,7 +583,7 @@ if (typeof document !== "undefined") (() => {
 
   // Fallback: plays the video and reads the frames handed over during playback (each with its
   // exact time in the video). If many frames were skipped, the video is played again more slowly.
-  async function playVideo(blob, fromFile, rate = 1) {
+  async function playVideo(blob, fromFile, rate = 1, hdr = false) {
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto";
     // nearly invisible but not hidden: some browsers stop handing over frames of a video they consider invisible
@@ -552,7 +604,7 @@ if (typeof document !== "undefined") (() => {
           if (evalCancel) { finish(); return; }
           if (lastPresented !== null && md.presentedFrames > lastPresented + 1) dropped += md.presentedFrames - lastPresented - 1;
           lastPresented = md.presentedFrames;
-          if (out.add(md.mediaTime, v, v.videoWidth, v.videoHeight)) { finish(); return; }
+          if (out.add(md.mediaTime, v, v.videoWidth, v.videoHeight, hdr)) { finish(); return; }
           v.requestVideoFrameCallback(onFrame);
         };
         v.onended = finish;
@@ -568,7 +620,7 @@ if (typeof document !== "undefined") (() => {
                       lastFrame < Math.min(v.duration, out.start + MAX_DUR) - 2;
       if (!evalCancel && rate > 0.25 && (stalled || (span > 0 && out.frames / span < 15 && dropped > 0.3 * (out.frames + dropped)))) {
         v.remove(); URL.revokeObjectURL(url);
-        return playVideo(blob, fromFile, rate / 2);
+        return playVideo(blob, fromFile, rate / 2, hdr);
       }
       return out;
     } finally {
@@ -576,12 +628,26 @@ if (typeof document !== "undefined") (() => {
     }
   }
 
+  function cannotDecode(codec) {
+    const hevc = /^(hvc1|hev1|dvh1|dvhe)/.test(codec);
+    return "this browser cannot decode the video" + (hevc ? ", which is stored in the HEVC (H.265) format" : ` (format ${codec})`) +
+      ". Open this page in Chrome or Safari on the phone that recorded the video, or record the video again " +
+      "in the H.264 format (iPhone: Settings, Camera, Formats, Most Compatible; Android: switch off HEVC or " +
+      "High efficiency video in the settings of the camera), or use one of the sample recordings.";
+  }
+
   async function readVideo(blob, fromFile) {
-    try { return await decodeVideo(blob, fromFile); }
+    const hint = { hdr: false };
+    try { return await decodeVideo(blob, fromFile, hint); }
     catch (e) {
       if (evalCancel) throw e;
       console.info("Frame-by-frame decoding not possible (" + (e && e.message || e) + "), playing the video instead");
-      return playVideo(blob, fromFile);
+      if (hint.unsupported && !document.createElement("video").canPlayType(`video/mp4; codecs="${hint.codec}"`))
+        throw new Error(cannotDecode(hint.codec));
+      const out = await playVideo(blob, fromFile, 1, hint.hdr).catch(err => { if (hint.codec) return null; throw err; });
+      // the browser played the file without a single picture: it cannot decode this video format
+      if (!evalCancel && (!out || !out.seen) && hint.codec) throw new Error(cannotDecode(hint.codec));
+      return out;
     }
   }
 
@@ -621,7 +687,9 @@ if (typeof document !== "undefined") (() => {
     for (const ch of ["r", "g", "b"]) {
       const vals = rec[ch], n = vals.length;
       const saturated = vals.filter(x => x >= 250).length / n, mean = vals.reduce((p, q) => p + q, 0) / n;
-      if (saturated > 0.5 || mean < 3) continue;        // clipped or almost black: no pulse in it
+      let lo = Infinity, hi = -Infinity; for (const x of vals) { if (x < lo) lo = x; if (x > hi) hi = x; }
+      // clipped, almost black or constant: no pulse in it (in an HDR video green and blue can be below 0)
+      if (saturated > 0.5 || hi - lo < 0.05 || (mean < 3 && mean > -0.5)) continue;
       const p = new PulseProcessor(ch);
       for (let i = 0; i < n; i++) p.add(rec.t[i], rec.r[i], rec.g[i], rec.b[i]);
       const valid = p.beats.filter(x => x.valid).length;

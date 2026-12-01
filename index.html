@@ -381,15 +381,157 @@ if (typeof document !== "undefined") (() => {
   }
 
   // ----- Reading the video -----
-  // Plays the video and reads its frames (own timestamp, mean colour of the centre).
-  // Skipped frames do not matter, every frame read has its exact time in the video. Only if
-  // fewer than 15 frames per second could be read, the video is played again more slowly.
-  // The canvas stays on the GPU: it shrinks the (often full HD) frame, only 32x24 pixels
-  // are read back.
+  // Every frame of the recording is decoded one after another (WebCodecs), so the same video
+  // always gives exactly the same frames and the same result, however busy the phone is.
+  // From each frame only the mean colour of the centre is kept: the canvas shrinks the (often
+  // full HD) frame on the GPU and only 32x24 pixels are read back.
+  // Where the browser cannot decode frames this way (an older browser, a format other than
+  // MP4/MOV), the video is played and the frames handed over during playback are read instead;
+  // then the result can differ slightly from one reading to the next.
   const vgrab = document.createElement("canvas"); vgrab.width = 32; vgrab.height = 24;
-  const vctx = vgrab.getContext("2d", { alpha: false });
+  const vctx = vgrab.getContext("2d", { alpha: false, willReadFrequently: true });
+  const MAX_DUR = 30;                         // the first 30 s with the finger
   let evalCancel = false;
-  async function readVideo(blob, fromFile, rate = 1) {
+
+  // Collects the frames: waits for the finger (a video from the camera app starts before the
+  // finger is placed: 1 s of steady finger), then keeps MAX_DUR seconds.
+  function frameCollector(fromFile, note) {
+    const out = { t: [], r: [], g: [], b: [], finger: 0, frames: 0, start: null, done: false };
+    let steady = null, lastStatus = 0;
+    out.add = (ts, img, w, h) => {
+      if (out.done) return true;
+      vctx.drawImage(img, w * 0.25, h * 0.25, w * 0.5, h * 0.5, 0, 0, 32, 24);
+      const d = vctx.getImageData(0, 0, 32, 24).data;
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+      r /= 768; g /= 768; b /= 768;
+      const finger = r > 60 && r > 1.6 * g && r > 1.6 * b;
+      if (out.start === null) {
+        if (!fromFile) out.start = ts;
+        else if (!finger) steady = null;
+        else if (steady === null) steady = ts;
+        else if (ts - steady >= 1) out.start = ts;
+      }
+      if (out.start !== null) {
+        const t = ts - out.start;
+        if (!out.t.length || t > out.t[out.t.length - 1]) {
+          out.t.push(t); out.r.push(r); out.g.push(g); out.b.push(b); out.frames++;
+          if (finger) out.finger++;
+        }
+        if (t >= MAX_DUR) out.done = true;
+      }
+      const now = performance.now();
+      if (now - lastStatus > 250) {
+        lastStatus = now;
+        const pct = Math.min(99, Math.round(100 * (out.start === null ? 0 : (ts - out.start)) / MAX_DUR));
+        setStatus(out.start === null ? "Detecting the fingertip in the video…" + (note || "")
+                                     : `Analysing the recording… ${pct} %${note || ""}`, "warn");
+      }
+      return out.done;
+    };
+    return out;
+  }
+
+  // The MP4/MOV container is read with mp4box.js (vendor/), loaded only when a video is analysed.
+  let mp4boxLoad = null;
+  function loadMp4box() {
+    if (window.MP4Box) return Promise.resolve();
+    return mp4boxLoad || (mp4boxLoad = new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = "vendor/mp4box.all.min.js"; s.onload = () => { if (window.Log) Log.setLogLevel(Log.error); res(); };
+      s.onerror = () => { mp4boxLoad = null; rej(new Error("mp4box.js could not be loaded")); };
+      document.head.appendChild(s);
+    }));
+  }
+
+  // Decodes the frames one after another. Throws if this browser or this file cannot be
+  // decoded this way (before any frame was read), then the caller plays the video instead.
+  async function decodeVideo(file, fromFile) {
+    if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") throw new Error("no WebCodecs");
+    await loadMp4box();
+    const mp4 = MP4Box.createFile();
+    let track = null, ready = null, failed = null;
+    const readyP = new Promise((res, rej) => { mp4.onReady = info => { ready = info; res(); }; mp4.onError = e => { failed = new Error(String(e)); rej(failed); }; });
+    readyP.catch(() => {});
+    const samples = [];
+    mp4.onSamples = (id, user, s) => { for (const x of s) samples.push(x); };
+
+    const CHUNK = 4 << 20;
+    let pos = 0;
+    const append = async () => {
+      const buf = await file.slice(pos, pos + CHUNK).arrayBuffer();
+      buf.fileStart = pos; pos += buf.byteLength;
+      mp4.appendBuffer(buf);
+      if (pos >= file.size) mp4.flush();
+    };
+    while (!ready && !failed && pos < file.size) await append();
+    if (!ready) throw failed || new Error("not an MP4/MOV file");
+    track = ready.videoTracks && ready.videoTracks[0];
+    if (!track) throw new Error("no video track");
+
+    // the codec configuration (avcC, hvcC, ...) goes to the decoder as "description"
+    const trak = mp4.getTrackById(track.id);
+    let description;
+    for (const e of trak.mdia.minf.stbl.stsd.entries) {
+      const box = e.avcC || e.hvcC || e.vpcC || e.av1C;
+      if (box) {
+        const ds = new DataStream(undefined, 0, DataStream.BIG_ENDIAN);
+        box.write(ds);
+        description = new Uint8Array(ds.buffer, 8);   // without the box header
+        break;
+      }
+    }
+    const config = { codec: track.codec.startsWith("vp08") ? "vp8" : track.codec,
+                     codedWidth: track.video.width, codedHeight: track.video.height, description };
+    const sup = await VideoDecoder.isConfigSupported(config).catch(() => null);
+    if (!sup || !sup.supported) throw new Error("codec " + track.codec + " is not supported");
+
+    const out = frameCollector(fromFile);
+    let decodeError = null, outputs = 0;
+    const decoder = new VideoDecoder({
+      output: frame => {
+        try { if (!out.done && !evalCancel) out.add(frame.timestamp / 1e6, frame, frame.displayWidth, frame.displayHeight); }
+        finally { frame.close(); outputs++; }
+      },
+      error: e => { decodeError = e; }
+    });
+    decoder.configure(config);
+    mp4.setExtractionOptions(track.id, null, { nbSamples: 60 });
+    mp4.start();
+
+    let sent = 0, lastRelease = 0;
+    try {
+      for (;;) {
+        while (sent < samples.length && !out.done && !evalCancel && !decodeError) {
+          const s = samples[sent++];
+          decoder.decode(new EncodedVideoChunk({
+            type: s.is_sync ? "key" : "delta",
+            timestamp: Math.round(1e6 * (s.cts - (samples[0].cts)) / s.timescale),
+            duration: Math.round(1e6 * s.duration / s.timescale), data: s.data }));
+          // do not run ahead of the decoder: a phone has only a few frame buffers
+          if (decoder.decodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
+          while (decoder.decodeQueueSize > 8 && !decodeError) await new Promise(r => decoder.addEventListener("dequeue", r, { once: true }));
+          if (sent - lastRelease >= 120) { mp4.releaseUsedSamples(track.id, s.number); for (let i = lastRelease; i < sent - 1; i++) samples[i].data = null; lastRelease = sent - 1; }
+        }
+        if (decodeError) throw decodeError;
+        if (out.done || evalCancel || pos >= file.size) break;
+        await append();
+      }
+      if (!out.done && !evalCancel) await decoder.flush();
+    } catch (e) {
+      if (!outputs) throw e;                   // nothing decoded: try playing the video instead
+      if (!evalCancel && !out.done) throw new Error("the video could not be decoded completely");
+    } finally {
+      if (decoder.state !== "closed") decoder.close();
+      mp4.stop();
+    }
+    if (decodeError && !outputs) throw decodeError;
+    return out;
+  }
+
+  // Fallback: plays the video and reads the frames handed over during playback (each with its
+  // exact time in the video). If many frames were skipped, the video is played again more slowly.
+  async function playVideo(blob, fromFile, rate = 1) {
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto";
     // nearly invisible but not hidden: some browsers stop handing over frames of a video they consider invisible
@@ -400,46 +542,17 @@ if (typeof document !== "undefined") (() => {
     try {
       await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("the video cannot be decoded")); });
       if (!v.requestVideoFrameCallback) throw new Error("this browser cannot read video frames");
-      const maxDur = 30;                        // the first 30 s with the finger
-      const out = { t: [], r: [], g: [], b: [], finger: 0, frames: 0, dropped: 0 };
-      let start = null, steady = null, lastPresented = null, lastStatus = 0;
+      const out = frameCollector(fromFile, rate < 1 ? ` (repeated at ${rate}× speed)` : "");
+      let lastPresented = null, dropped = 0;
       await new Promise((resolve, reject) => {
         let done = false;
         const finish = () => { if (!done) { done = true; v.pause(); resolve(); } };
         const onFrame = (now, md) => {
           if (done) return;
           if (evalCancel) { finish(); return; }
-          if (lastPresented !== null && md.presentedFrames > lastPresented + 1) out.dropped += md.presentedFrames - lastPresented - 1;
+          if (lastPresented !== null && md.presentedFrames > lastPresented + 1) dropped += md.presentedFrames - lastPresented - 1;
           lastPresented = md.presentedFrames;
-          const w = v.videoWidth, h = v.videoHeight;
-          vctx.drawImage(v, w * 0.25, h * 0.25, w * 0.5, h * 0.5, 0, 0, 32, 24);
-          const d = vctx.getImageData(0, 0, 32, 24).data;
-          let r = 0, g = 0, b = 0;
-          for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-          r /= 768; g /= 768; b /= 768;
-          const ts = md.mediaTime, finger = r > 60 && r > 1.6 * g && r > 1.6 * b;
-          // a video from the camera app starts before the finger is placed: wait for 1 s of steady finger
-          if (start === null) {
-            if (!fromFile) start = ts;
-            else if (!finger) steady = null;
-            else if (steady === null) steady = ts;
-            else if (ts - steady >= 1) start = ts;
-          }
-          if (start !== null) {
-            const t = ts - start;
-            if (!out.t.length || t > out.t[out.t.length - 1]) {
-              out.t.push(t); out.r.push(r); out.g.push(g); out.b.push(b); out.frames++;
-              if (finger) out.finger++;
-            }
-            if (t >= maxDur) { finish(); return; }
-          }
-          if (now - lastStatus > 250) {
-            lastStatus = now;
-            const pct = Math.min(99, Math.round(100 * (start === null ? 0 : (ts - start)) / maxDur));
-            const pass = rate < 1 ? ` (repeated at ${rate}× speed)` : "";
-            setStatus(start === null ? "Detecting the fingertip in the video…" + pass
-                                     : `Analysing the recording… ${pct} %${pass}`, "warn");
-          }
+          if (out.add(md.mediaTime, v, v.videoWidth, v.videoHeight)) { finish(); return; }
           v.requestVideoFrameCallback(onFrame);
         };
         v.onended = finish;
@@ -450,18 +563,25 @@ if (typeof document !== "undefined") (() => {
       const span = out.t.length ? out.t[out.t.length - 1] : 0;
       // the video played to the end, but frames came only from a part of it: the browser stopped
       // handing them over (a busy or power-saving phone)
-      const lastFrame = out.t.length ? out.t[out.t.length - 1] + start : 0;
-      const stalled = start !== null && out.t.length > 0 && isFinite(v.duration) && v.duration > 3 &&
-                      lastFrame < Math.min(v.duration, start + maxDur) - 2;
-      // play again more slowly only if frames were really skipped during playback; a video
-      // that itself has few frames would not get better
-      if (!evalCancel && rate > 0.25 && (stalled || (span > 0 && out.frames / span < 15 && out.dropped > 0.3 * (out.frames + out.dropped)))) {
+      const lastFrame = out.t.length ? out.t[out.t.length - 1] + out.start : 0;
+      const stalled = out.start !== null && out.t.length > 0 && isFinite(v.duration) && v.duration > 3 &&
+                      lastFrame < Math.min(v.duration, out.start + MAX_DUR) - 2;
+      if (!evalCancel && rate > 0.25 && (stalled || (span > 0 && out.frames / span < 15 && dropped > 0.3 * (out.frames + dropped)))) {
         v.remove(); URL.revokeObjectURL(url);
-        return readVideo(blob, fromFile, rate / 2);
+        return playVideo(blob, fromFile, rate / 2);
       }
       return out;
     } finally {
       v.remove(); URL.revokeObjectURL(url);
+    }
+  }
+
+  async function readVideo(blob, fromFile) {
+    try { return await decodeVideo(blob, fromFile); }
+    catch (e) {
+      if (evalCancel) throw e;
+      console.info("Frame-by-frame decoding not possible (" + (e && e.message || e) + "), playing the video instead");
+      return playVideo(blob, fromFile);
     }
   }
 

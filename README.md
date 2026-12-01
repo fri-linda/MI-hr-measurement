@@ -76,6 +76,14 @@ For the local test server put `TEACHER_KEY=...` into `server/.dev.vars` (not com
 
 `?server=http://localhost:8787` in the address of either page switches it to the local test server.
 
+## Reading an uploaded video
+
+Camera Pulse decodes every frame of an uploaded MP4/MOV video one after another (WebCodecs, container
+read with `vendor/mp4box.all.min.js`). The same video therefore always gives the same frames and the same
+result, however busy the phone is, and the analysis is faster than real time. Only where this is not
+possible (an older browser, WebM or another format) the video is played and the frames handed over during
+playback are read; then the result can differ slightly between two readings of the same video.
+
 ## Sample videos
 
 For students who do not record their own finger, `samples/` has four videos (25 s, 360 × 640, 30 frames/s),
